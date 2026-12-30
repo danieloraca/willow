@@ -350,7 +350,8 @@ async fn only_successful_sign_ins_are_logged_and_sessions_can_only_tag_their_own
     }
     let (status, bytes) = call(&app, "GET", "/session", &tokens[1], vec![]).await;
     assert_eq!(status, StatusCode::OK);
-    let rows: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap();
+    let page: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let rows = page["rows"].as_array().unwrap();
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0]["ip"], "2001:db8::2");
     assert!(rows[0]["time_zone"].is_null());
@@ -359,6 +360,15 @@ async fn only_successful_sign_ins_are_logged_and_sessions_can_only_tag_their_own
     assert_eq!(rows[1]["time_zone"], "Europe/London");
     assert_eq!(rows[1]["current"], false);
     assert!(rows[1]["signed_in_at"].as_i64().unwrap() > 0);
+    let request = Request::get("/session?before=2")
+        .header(AUTHORIZATION, format!("Bearer {}", tokens[1]))
+        .header("x-login-ip", "2001:db8::2")
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let data = to_bytes(response.into_body(), 4096).await.unwrap();
+    let filtered: serde_json::Value = serde_json::from_slice(&data).unwrap();
+    assert_eq!(filtered["rows"], serde_json::json!([]));
     assert_eq!(
         call(&app, "DELETE", "/session", &tokens[1], vec![]).await.0,
         StatusCode::NO_CONTENT
@@ -371,13 +381,13 @@ async fn only_successful_sign_ins_are_logged_and_sessions_can_only_tag_their_own
     }
     drop(app);
     let reopened = Store::open(&path).unwrap();
-    let persisted = serde_json::to_value(reopened.logins(0).unwrap()).unwrap();
-    assert_eq!(persisted[1]["time_zone"], "Europe/London");
-    assert_eq!(persisted[0]["current"], false);
+    let persisted = serde_json::to_value(reopened.logins(0, None, None).unwrap()).unwrap();
+    assert_eq!(persisted["rows"][1]["time_zone"], "Europe/London");
+    assert_eq!(persisted["rows"][0]["current"], false);
 }
 
 #[test]
-fn upgrade_v2_keeps_attachments_and_limits_login_history() {
+fn upgrade_v2_preserves_all_sign_ins_and_pages_by_ip_without_duplicates() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("v2.db");
     Store::init(&path, NAME, PASS).unwrap();
@@ -390,13 +400,51 @@ fn upgrade_v2_keeps_attachments_and_limits_login_history() {
         .unwrap();
     let mut store = Store::open(&path).unwrap();
     let initial = store.read().unwrap();
-    for i in 1..=101 {
-        store.login(IpAddr::from([192, 0, 2, i])).unwrap();
+    let ip = IpAddr::from([192, 0, 2, 1]);
+    for i in 1..=125 {
+        let address = if i % 2 == 1 {
+            ip
+        } else {
+            IpAddr::from([192, 0, 2, 2])
+        };
+        let (id, _, _) = store.login(address).unwrap();
+        store.set_time_zone(id, &format!("zone{i}")).unwrap();
     }
-    let rows = serde_json::to_value(store.logins(0).unwrap()).unwrap();
-    assert_eq!(rows.as_array().unwrap().len(), 100);
-    assert_eq!(rows[0]["ip"], "192.0.2.101");
-    assert_eq!(rows[99]["ip"], "192.0.2.2");
+    drop(store);
+    let mut store = Store::open(&path).unwrap();
+    let mut before = None;
+    let mut zones = vec![];
+    loop {
+        let page = serde_json::to_value(store.logins(1, before, None).unwrap()).unwrap();
+        if before.is_none() {
+            assert_eq!(
+                page["addresses"],
+                serde_json::json!([["192.0.2.1", 63], ["192.0.2.2", 62]])
+            );
+            store.login(ip).unwrap();
+        }
+        let rows = page["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 25);
+        zones.extend(
+            rows.iter()
+                .map(|row| row["time_zone"].as_str().unwrap().to_owned()),
+        );
+        before = page["next"].as_i64();
+        if before.is_none() {
+            break;
+        }
+    }
+    assert_eq!(
+        zones,
+        (1..=125)
+            .rev()
+            .map(|i| format!("zone{i}"))
+            .collect::<Vec<_>>()
+    );
+    let filtered = serde_json::to_value(store.logins(1, Some(50), Some(ip)).unwrap()).unwrap();
+    assert_eq!(filtered["rows"].as_array().unwrap().len(), 25);
+    assert_eq!(filtered["rows"][24]["current"], true);
+    assert!(filtered["next"].is_null());
     assert_eq!(store.read().unwrap(), initial);
     assert_eq!(store.attachment("sample").unwrap(), Some(vec![1, 2]));
 }

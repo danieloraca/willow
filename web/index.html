@@ -122,25 +122,35 @@
     </dialog>
     <main id="journal" hidden>
       <nav>
-        <h2><img src="/leaf.svg" alt="" />My journal</h2>
+        <h2><img src="/leaf.svg" alt="" /><span id="journal-heading">My journal</span></h2>
         <div class="row">
           <button id="show-logins">Sign-ins</button>
+          <button id="back-journal" hidden>← Journal</button>
           <button id="exit">
             <svg><use href="#lock" /></svg>Lock
           </button>
         </div>
       </nav>
-      <dialog id="logins" aria-labelledby="logins-heading">
-        <div class="row">
-          <h2 id="logins-heading">Recent sign-ins</h2>
-          <button id="close-logins" aria-label="Close sign-ins">×</button>
-        </div>
-        <p>Last 100 sign-ins, shown in your local time. A browser time zone is only a location hint.</p>
-        <select id="login-ip" aria-label="Filter by IP address" hidden></select>
-        <div id="login-list" role="status"></div>
-      </dialog>
       <p id="warning" role="alert" hidden></p>
-      <div class="notebook">
+      <section id="logins" aria-labelledby="journal-heading" hidden>
+        <p>Successful sign-ins in your local time. The browser time zone is only a location hint.</p>
+        <div class="row login-controls">
+          <select id="login-ip" aria-label="Filter by IP address"></select>
+          <div class="row">
+            <button id="newer-logins">← Newer</button>
+            <span id="login-page" role="status"></span>
+            <button id="older-logins">Older →</button>
+          </div>
+        </div>
+        <button id="retry-logins" hidden>Retry</button>
+        <table aria-label="Sign-in history">
+          <thead>
+            <tr><th>IP address</th><th>Date and time</th><th>Browser time zone</th></tr>
+          </thead>
+          <tbody id="login-list"></tbody>
+        </table>
+      </section>
+      <div class="notebook" id="notebook">
         <aside>
           <button class="primary" id="new">＋ New entry</button>
           <input

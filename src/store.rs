@@ -41,10 +41,19 @@ PRAGMA user_version=3;";
 
 #[derive(Serialize)]
 pub struct Login {
+    #[serde(skip)]
+    id: i64,
     signed_in_at: i64,
     ip: String,
     time_zone: Option<String>,
     current: bool,
+}
+
+#[derive(Serialize)]
+pub struct LoginPage {
+    rows: Vec<Login>,
+    next: Option<i64>,
+    addresses: Option<Vec<(String, i64)>>,
 }
 
 pub fn random<const N: usize>() -> [u8; N] {
@@ -152,6 +161,7 @@ impl Store {
             tx.execute_batch(ADD_LOGINS)?;
             tx.commit()?;
         }
+        db.execute("CREATE INDEX IF NOT EXISTS logins_by_ip ON logins(ip)", [])?;
         Ok(Self { db, salt, verifier })
     }
 
@@ -165,12 +175,9 @@ impl Store {
 
     pub fn login(&mut self, ip: IpAddr) -> Result<(i64, i64, Vec<u8>)> {
         let (revision, sealed) = self.read()?;
-        let tx = self.db.transaction()?;
-        tx.execute("INSERT INTO logins (ip) VALUES (?1)", [ip.to_string()])?;
-        let id = tx.last_insert_rowid();
-        tx.execute("DELETE FROM logins WHERE id <= ?1", [id - 100])?;
-        tx.commit()?;
-        Ok((id, revision, sealed))
+        self.db
+            .execute("INSERT INTO logins (ip) VALUES (?1)", [ip.to_string()])?;
+        Ok((self.db.last_insert_rowid(), revision, sealed))
     }
 
     pub fn set_time_zone(&self, login_id: i64, zone: &str) -> Result<()> {
@@ -181,19 +188,51 @@ impl Store {
         Ok(())
     }
 
-    pub fn logins(&self, current: i64) -> Result<Vec<Login>> {
-        let mut statement = self
-            .db
-            .prepare("SELECT signed_in_at, ip, time_zone, id=?1 FROM logins ORDER BY id DESC")?;
-        let rows = statement.query_map([current], |row| {
+    pub fn logins(
+        &self,
+        current: i64,
+        before: Option<i64>,
+        ip: Option<IpAddr>,
+    ) -> Result<LoginPage> {
+        const PAGE_SIZE: usize = 25;
+        let mut sql =
+            String::from("SELECT id, signed_in_at, ip, time_zone, id=?1 FROM logins WHERE id < ?2");
+        let mut args = vec![
+            rusqlite::types::Value::from(current),
+            before.unwrap_or(i64::MAX).into(),
+        ];
+        if let Some(ip) = ip {
+            sql.push_str(" AND ip=?3");
+            args.push(ip.to_string().into());
+        }
+        sql.push_str(&format!(" ORDER BY id DESC LIMIT {}", PAGE_SIZE + 1));
+        let mut statement = self.db.prepare(&sql)?;
+        let records = statement.query_map(rusqlite::params_from_iter(args), |row| {
             Ok(Login {
-                signed_in_at: row.get(0)?,
-                ip: row.get(1)?,
-                time_zone: row.get(2)?,
-                current: row.get(3)?,
+                id: row.get(0)?,
+                signed_in_at: row.get(1)?,
+                ip: row.get(2)?,
+                time_zone: row.get(3)?,
+                current: row.get(4)?,
             })
         })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let mut rows = records.collect::<rusqlite::Result<Vec<_>>>()?;
+        let next = (rows.len() > PAGE_SIZE).then(|| rows[PAGE_SIZE - 1].id);
+        rows.truncate(PAGE_SIZE);
+        let addresses = if before.is_none() {
+            let mut counts = self
+                .db
+                .prepare("SELECT ip, count(*) FROM logins GROUP BY ip ORDER BY max(id) DESC")?;
+            let ips = counts.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            Some(ips.collect::<rusqlite::Result<_>>()?)
+        } else {
+            None
+        };
+        Ok(LoginPage {
+            rows,
+            next,
+            addresses,
+        })
     }
 
     pub fn attachment(&self, id: &str) -> Result<Option<Vec<u8>>> {

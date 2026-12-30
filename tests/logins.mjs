@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCipheriv, createHash, pbkdf2Sync } from 'node:crypto';
-import { resetSearch, search } from '../web/vault.js';
+import { logins, resetSearch, search } from '../web/vault.js';
 
 test('only an unlocked journal reports a time zone, and a failed report does not block access', async (t) => {
   t.after(resetSearch);
@@ -30,4 +30,19 @@ test('only an unlocked journal reports a time zone, and a failed report does not
     'X-Time-Zone': Intl.DateTimeFormat().resolvedOptions().timeZone,
   }]);
   assert.ok(requests.every(([, headers]) => !headers?.['X-Time-Zone']));
+});
+
+test('sign-in history sends the page cursor and keeps the IP filter out of the URL', async (t) => {
+  const session = { token: 'session' };
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    requests.push([url, options.headers]);
+    return Response.json({ rows: [], next: null });
+  });
+  await logins(session, null, '');
+  await logins(session, 76, '2001:db8::2');
+  assert.deepEqual(requests, [
+    ['/session', { Authorization: 'Bearer session' }],
+    ['/session?before=76', { Authorization: 'Bearer session', 'X-Login-IP': '2001:db8::2' }],
+  ]);
 });

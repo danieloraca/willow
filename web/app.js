@@ -74,47 +74,93 @@ const logins = $('logins');
 const ipFilter = $('login-ip');
 const loginList = $('login-list');
 
-function showLogins(rows) {
-  const counts = new Map();
-  for (const { ip } of rows) counts.set(ip, (counts.get(ip) ?? 0) + 1);
-  ipFilter.replaceChildren(new Option(`All IP addresses (${rows.length})`, ''));
-  for (const [ip, count] of counts) ipFilter.add(new Option(`${ip} (${count})`, ip));
-  ipFilter.hidden = counts.size < 2;
-  ipFilter.onchange = () => {
-    loginList.replaceChildren();
-    for (const login of rows) {
-      if (ipFilter.value && ipFilter.value !== login.ip) continue;
-      const item = document.createElement('div');
-      const time = new Date(login.signed_in_at * 1000).toLocaleString();
-      item.append(
-        node('strong', login.ip),
-        node('span', time + (login.current ? ' · This session' : '')),
-        node('small', 'Browser time zone: ' + (login.time_zone ?? 'Unknown')),
-      );
-      loginList.append(item);
+let loginRequest = 0;
+let cursors = [null];
+let nextCursor = null;
+
+async function loadLogins() {
+  const request = ++loginRequest;
+  const ip = ipFilter.value;
+  loginList.replaceChildren();
+  $('login-page').textContent = 'Loading…';
+  $('retry-logins').hidden = true;
+  $('newer-logins').disabled = $('older-logins').disabled = ipFilter.disabled = true;
+  try {
+    const { rows, addresses, next } = await vault.logins(session, cursors.at(-1), ip);
+    if (request !== loginRequest) return;
+    if (addresses) {
+      const total = addresses.reduce((sum, [, count]) => sum + count, 0);
+      ipFilter.replaceChildren(new Option(`All IP addresses (${total})`, ''));
+      for (const [address, count] of addresses)
+        ipFilter.add(new Option(`${address} (${count})`, address));
+      ipFilter.value = ip;
     }
-  };
-  ipFilter.onchange();
+    for (const login of rows) {
+      const row = document.createElement('tr');
+      const address = node('td', login.ip);
+      if (login.current) address.append(node('small', 'This session'));
+      row.append(
+        address,
+        node('td', new Date(login.signed_in_at * 1000).toLocaleString()),
+        node('td', login.time_zone ?? 'Unknown'),
+      );
+      loginList.append(row);
+    }
+    nextCursor = next;
+    $('login-page').textContent = rows.length ? 'Page ' + cursors.length : 'No sign-ins';
+    $('older-logins').disabled = !next;
+  } catch {
+    if (request !== loginRequest) return;
+    $('login-page').textContent = 'Could not load sign-ins.';
+    $('retry-logins').hidden = false;
+  } finally {
+    if (request === loginRequest) {
+      $('newer-logins').disabled = cursors.length === 1;
+      ipFilter.disabled = !ipFilter.options.length;
+    }
+  }
 }
 
-$('show-logins').onclick = async () => {
-  const active = session;
-  loginList.textContent = 'Loading…';
-  logins.showModal();
-  try {
-    const rows = await vault.logins(active);
-    if (active === session && logins.open) showLogins(rows);
-  } catch {
-    if (active === session && logins.open) loginList.textContent = 'Could not load sign-ins.';
-  }
-};
-$('close-logins').onclick = () => logins.close();
-logins.onclose = () => {
-  ipFilter.hidden = true;
-  ipFilter.onchange = null;
+function journalView(historyOpen) {
+  loginRequest++;
+  cursors = [null];
+  nextCursor = null;
   ipFilter.replaceChildren();
   loginList.replaceChildren();
+  $('login-page').textContent = '';
+  $('journal-heading').textContent = historyOpen ? 'Sign-ins' : 'My journal';
+  $('notebook').hidden = $('show-logins').hidden = historyOpen;
+  logins.hidden = $('back-journal').hidden = !historyOpen;
+  if (historyOpen) loadLogins();
+}
+
+function navigateJournal() {
+  if (!session) return;
+  const historyOpen = location.hash === '#sign-ins' && history.state?.signIns;
+  journalView(Boolean(historyOpen));
+  $(historyOpen ? 'back-journal' : 'show-logins').focus();
+  window.scrollTo(0, 0);
+}
+
+$('show-logins').onclick = () => {
+  history.pushState({ signIns: true }, '', '#sign-ins');
+  navigateJournal();
 };
+$('back-journal').onclick = () => history.back();
+window.addEventListener('popstate', navigateJournal);
+$('older-logins').onclick = () => {
+  cursors.push(nextCursor);
+  loadLogins();
+};
+$('newer-logins').onclick = () => {
+  cursors.pop();
+  loadLogins();
+};
+ipFilter.onchange = () => {
+  cursors = [null];
+  loadLogins();
+};
+$('retry-logins').onclick = loadLogins;
 
 for (const button of $('suggestions').children) {
   button.onclick = () => {
@@ -351,7 +397,8 @@ async function persist(remove) {
 
 function lock() {
   generation++;
-  logins.close();
+  journalView(false);
+  if (location.hash === '#sign-ins') history.replaceState(null, '', location.pathname);
   if (session) vault.closeSession(session);
   session = current = null;
   pendingFiles.clear();
@@ -386,7 +433,11 @@ function changed() {
 }
 fields.forEach((el) => (el.oninput = changed));
 window.addEventListener('keydown', (e) => {
-  if (!session || logins.open) return;
+  if (!session) return;
+  if (!logins.hidden) {
+    if (e.key === 'Escape') history.back();
+    return;
+  }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
     e.preventDefault();
     persist(false);

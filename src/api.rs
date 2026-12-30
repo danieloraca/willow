@@ -1,7 +1,7 @@
 use axum::{
     Json, Router,
     body::Bytes,
-    extract::{ConnectInfo, DefaultBodyLimit, Multipart, Path, Request, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Multipart, Path, Query, Request, State},
     http::{HeaderMap, StatusCode, header::AUTHORIZATION},
     middleware::{self, Next},
     response::{Html, Response},
@@ -296,9 +296,28 @@ async fn touch(State(app): State<App>, headers: HeaderMap) -> ApiResult<StatusCo
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn logins(State(app): State<App>, headers: HeaderMap) -> ApiResult<Json<Vec<store::Login>>> {
+#[derive(serde::Deserialize)]
+struct LoginQuery {
+    before: Option<i64>,
+}
+
+async fn logins(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Query(query): Query<LoginQuery>,
+) -> ApiResult<Json<store::LoginPage>> {
     let login_id = app.authorize(&headers, false)?;
-    app.with_store(move |db| db.logins(login_id))
+    let ip = headers
+        .get("x-login-ip")
+        .map(|value| {
+            value
+                .to_str()
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .ok_or(StatusCode::BAD_REQUEST)
+        })
+        .transpose()?;
+    app.with_store(move |db| db.logins(login_id, query.before, ip))
         .await
         .map(Json)
 }

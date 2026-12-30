@@ -246,8 +246,7 @@ h3 {
   letter-spacing: -0.03em;
 }
 #clear,
-#dismiss,
-#close-logins {
+#dismiss {
   font-size: 26px;
   width: 32px;
 }
@@ -305,33 +304,89 @@ dialog p {
 #journal img {
   width: 34px;
 }
-#logins {
-  width: min(460px, 92vw);
+#logins p,
+#login-page {
+  color: #455a50;
+  font-size: 15px;
+}
+.login-controls {
+  flex-wrap: wrap;
+  margin: 24px 0 16px;
+}
+.login-controls button,
+#retry-logins {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+}
+.login-controls button:disabled {
+  cursor: default;
+  opacity: 0.45;
 }
 #login-ip {
-  width: 100%;
-  margin-top: 16px;
-  padding: 8px;
+  max-width: 100%;
+  padding: 10px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--paper);
   color: inherit;
   font: inherit;
 }
-#login-list {
-  margin-top: 16px;
-  overflow: auto;
-  max-height: 48vh;
-}
-#login-list div {
-  display: grid;
-  overflow-wrap: anywhere;
-  border-top: 1px solid var(--line);
-  padding: 12px 0;
+#logins table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  text-align: left;
   font-size: 15px;
 }
+#logins th {
+  color: #456651;
+  background: #e6eddf;
+}
+#logins th,
+#logins td {
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--line);
+  padding: 14px 16px;
+}
 #login-list small {
-  color: #455a50;
+  display: inline-block;
+  background: var(--green);
+  color: white;
+  border-radius: 14px;
+  padding: 2px 9px;
+  margin-left: 8px;
+  white-space: nowrap;
+}
+@media (max-width: 680px) {
+  #login-ip,
+  .login-controls .row {
+    width: 100%;
+  }
+  .login-controls button {
+    font-size: 14px;
+    padding: 0 10px;
+  }
+  #logins thead {
+    display: none;
+  }
+  #login-list tr {
+    display: block;
+    border-top: 1px solid var(--line);
+    padding: 12px 0;
+  }
+  #login-list td {
+    display: block;
+    border: none;
+    padding: 2px 0;
+  }
+  #login-list td:first-child {
+    font-weight: 600;
+  }
+  #login-list td:last-child::before {
+    content: 'Browser time zone: ';
+  }
 }
 .notebook {
   display: grid;

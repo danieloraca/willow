@@ -89,8 +89,11 @@ async function reportTimeZone(token) {
   }
 }
 
-export async function logins(session) {
-  const response = await request('/session', { headers: headers(session.token) });
+export async function logins(session, before, ip) {
+  const url = before ? '/session?before=' + before : '/session';
+  const auth = headers(session.token);
+  if (ip) auth['X-Login-IP'] = ip;
+  const response = await request(url, { headers: auth });
   if (!response.ok) throw new Error('Sign-in history unavailable.');
   return response.json();
 }
