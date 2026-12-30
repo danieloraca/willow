@@ -18,6 +18,20 @@ Use stable Rust and a C compiler. The release build embeds the web assets and ti
 cargo build --release --locked
 ```
 
+## Update an existing Raspberry Pi installation
+
+Run `./deploy.sh` from the Pi checkout as your regular user. Save any open work first. Restarting Willow ends active sessions.
+
+The script needs Bash, Git, Cargo, a C compiler, `flock`, Python 3 with SQLite, curl and sudo. It expects a running `willow.service` with the executable and database paths in [the service file](deploy/willow.service). It reads the installed unit’s `WILLOW_PORT` and leaves the unit and reverse proxy alone.
+
+1. The script fast-forwards a clean `main` to `origin/main` and builds the locked release while Willow stays online.
+2. It checks the existing service, saves the executable, stops Willow and takes a verified SQLite backup. Keep the private backup directory it prints under `/var/backups/` until you have checked the update. Backups accumulate until you remove them.
+3. It installs the binary, starts Willow and checks the local `/config` endpoint. Check the usual HTTPS address separately to verify the proxy.
+
+If startup or the health check fails, the script restores the previous binary and rolls back a database migration if needed. If the journal revision changed after migration, it leaves Willow stopped to protect the edits. Inspect the backup directory and `sudo journalctl -u willow.service -n 50 --no-pager` before recovering manually. The Git checkout stays at the fetched revision.
+
+Run `bash tests/deploy.sh` as a regular user on Linux to exercise the deployment with a temporary Git remote and SQLite database. The test simulates Cargo, sudo, systemd and HTTP.
+
 ## Refresh the index
 
 1. Download the latest `page.sql.gz` file from [Wikimedia’s Simple English Wikipedia dumps](https://dumps.wikimedia.org/simplewiki/latest/).
