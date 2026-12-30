@@ -1,0 +1,26 @@
+[Unit]
+Description=Willow
+After=network.target
+
+[Service]
+Type=simple
+User=willow
+Group=willow
+StateDirectory=willow
+StateDirectoryMode=0700
+Environment=WILLOW_DB=/var/lib/willow/willow.db
+Environment=WILLOW_PORT=3477
+ExecStart=/usr/local/bin/willow serve
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+LimitCORE=0
+RestrictAddressFamilies=AF_INET AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

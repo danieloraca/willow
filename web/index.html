@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Willow</title>
+    <link rel="icon" href="/leaf.svg" />
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <symbol id="book" viewBox="0 0 24 24">
+        <path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14" />
+      </symbol>
+      <symbol id="info" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9.4" />
+        <path d="M12 11v5m0-9v.5" />
+      </symbol>
+      <symbol id="loupe" viewBox="0 0 24 24">
+        <circle cx="10.5" cy="10.5" r="7.2" />
+        <path d="m16 16 5 5" />
+      </symbol>
+      <symbol id="go" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7" /></symbol>
+      <symbol id="peaks" viewBox="0 0 24 24">
+        <path d="m2 19 9-15 9 15Zm12-10 3-3 6 13h-3M7 11l3 2 2-2 4 2" />
+      </symbol>
+      <symbol id="flower" viewBox="0 0 24 24">
+        <path
+          d="M9 8C6-1 18-1 15 8 24 4 26 15 17 14 24 21 13 25 12 17 11 25 0 21 7 14-2 15 0 4 9 8Z"
+        />
+        <circle cx="12" cy="12" r="2" />
+      </symbol>
+      <symbol id="bird" viewBox="0 0 24 24">
+        <path d="m22 8-3 1c0 6-5 10-12 9l-6 2 5-6 6-8c3-4 6-2 7 0ZM6 14l6-3-3 4m7-8h.1" />
+      </symbol>
+      <symbol id="moon" viewBox="0 0 24 24">
+        <path d="M10 3a9 9 0 1 0 11 11A8 8 0 0 1 10 3Zm8-1v6m-3-3h6" />
+      </symbol>
+      <symbol id="lock" viewBox="0 0 24 24">
+        <rect x="5" y="10" width="14" height="11" rx="2" />
+        <path d="M8 10V7a4 4 0 0 1 8 0v3" />
+      </symbol>
+      <symbol id="clip" viewBox="0 0 24 24">
+        <path d="M20 11 11 20a6 6 0 0 1-8-8l9-9a4 4 0 0 1 6 6l-9 9a2 2 0 0 1-3-3l8-8" />
+      </symbol>
+    </svg>
+    <main id="public">
+      <canvas id="scene" aria-hidden="true"></canvas>
+      <nav>
+        <button id="guide">
+          <svg><use href="#book" /></svg>Field guide
+        </button>
+        <button id="about">
+          About<svg><use href="#info" /></svg>
+        </button>
+      </nav>
+      <section class="hero">
+        <h1>
+          <button id="home"><img src="/leaf.svg" alt="" />Willow</button>
+        </h1>
+        <form id="search" role="search" autocomplete="off">
+          <svg><use href="#loupe" /></svg>
+          <input
+            id="query"
+            aria-label="Search"
+            type="text"
+            placeholder="Search for anything…"
+            autocomplete="off"
+            autocapitalize="off"
+            autocorrect="off"
+            spellcheck="false"
+            maxlength="1024"
+            enterkeyhint="search"
+            required
+          />
+          <button class="primary" aria-label="Search">
+            <svg><use href="#go" /></svg>
+          </button>
+        </form>
+        <div id="suggestions">
+          <button>
+            <svg><use href="#bird" /></svg>Birds
+          </button>
+          <button>
+            <svg><use href="#flower" /></svg>Wildflowers
+          </button>
+          <button>
+            <svg><use href="#peaks" /></svg>Mountains
+          </button>
+          <button>
+            <svg><use href="#moon" /></svg>Night sky
+          </button>
+        </div>
+        <p id="notice" role="status"></p>
+        <section id="results" hidden>
+          <div class="row">
+            <h2 id="heading" aria-live="polite"></h2>
+            <button id="clear" aria-label="Close results">×</button>
+          </div>
+          <div id="matches"></div>
+        </section>
+      </section>
+    </main>
+    <dialog id="details">
+      <div class="row">
+        <h2>About Willow</h2>
+        <button id="dismiss" aria-label="Close">×</button>
+      </div>
+      <p>
+        Search Simple English Wikipedia article titles and Willow’s field guide right in your
+        browser. Try a city, a species or a favourite subject.
+      </p>
+      <p>
+        No search history is kept. Opening a result takes you to Wikipedia in a new tab. The site
+        receives the article you choose, without your search text.
+      </p>
+      <p>
+        Titles from Simple English Wikipedia contributors, December 2026 snapshot (CC BY-SA 4.0).
+        Each article’s history lists its authors.
+      </p>
+    </dialog>
+    <main id="journal" hidden>
+      <nav>
+        <h2><img src="/leaf.svg" alt="" />My journal</h2>
+        <button id="exit">
+          <svg><use href="#lock" /></svg>Lock
+        </button>
+      </nav>
+      <p id="warning" role="alert" hidden></p>
+      <div class="notebook">
+        <aside>
+          <button class="primary" id="new">＋ New entry</button>
+          <input
+            id="filter"
+            placeholder="Find an entry…"
+            aria-label="Find an entry"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <div id="entries"></div>
+        </aside>
+        <section id="page">
+          <div class="row">
+            <input id="date" type="date" aria-label="Entry date" required />
+            <button id="remove" hidden>Delete</button>
+          </div>
+          <input
+            id="title"
+            placeholder="Untitled"
+            aria-label="Entry title"
+            maxlength="200"
+            spellcheck="false"
+            autocomplete="off"
+          />
+          <textarea
+            id="body"
+            placeholder="What’s on your mind?"
+            aria-label="Entry text"
+            spellcheck="false"
+            autocomplete="off"
+          ></textarea>
+          <section id="attachments" aria-label="Attachments">
+            <div class="row">
+              <button id="attach">
+                <svg><use href="#clip" /></svg>Attach files
+              </button>
+              <small id="limits"></small>
+            </div>
+            <input
+              type="file"
+              multiple
+              hidden
+              id="picker"
+              aria-label="Choose files"
+              autocomplete="off"
+            />
+            <ul id="files"></ul>
+            <small id="file-status" role="status"></small>
+          </section>
+          <div class="row">
+            <small id="status" role="status"></small
+            ><button class="primary" id="save">Save entry</button>
+          </div>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>

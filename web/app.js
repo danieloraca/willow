@@ -1,0 +1,394 @@
+import './landscape.js';
+import { articleUrl, fieldGuide, find, loadIndex } from './guide.js';
+import * as vault from './vault.js';
+
+const index = loadIndex();
+const $ = (id) => document.getElementById(id);
+const query = $('query');
+const fields = [$('title'), $('body'), $('date')];
+let files = [];
+const pendingFiles = new Map();
+let session = null;
+let current,
+  dirty = false,
+  saving = false,
+  busy = false,
+  generation = 0;
+let lastActivity = 0,
+  lastTouch = 0;
+
+function node(tag, text) {
+  const el = document.createElement(tag);
+  el.textContent = text;
+  return el;
+}
+
+function results([heading, matches]) {
+  $('heading').textContent = heading;
+  $('matches').replaceChildren();
+  for (const [topic, title, body, id] of matches) {
+    const article = document.createElement('article');
+    article.append(node('small', topic));
+    if (id) {
+      // No external URL in the DOM for speculative navigation or preview fetches.
+      const button = node('button', title);
+      button.className = 'article-link';
+      button.title = 'Open on Wikipedia in a new tab';
+      button.onclick = () => window.open(articleUrl(id), '_blank', 'noopener,noreferrer');
+      const heading = document.createElement('h3');
+      heading.append(button);
+      article.append(heading);
+    } else {
+      article.append(node('h3', title), node('p', body));
+    }
+    $('matches').append(article);
+  }
+  $('public').classList.add('open');
+  $('results').hidden = false;
+  window.scrollTo(0, 0);
+}
+
+function home() {
+  vault.resetSearch();
+  $('public').classList.remove('open');
+  $('results').hidden = true;
+  $('matches').replaceChildren();
+  $('notice').textContent = query.value = '';
+  window.scrollTo(0, 0);
+}
+
+$('home').onclick = $('clear').onclick = () => {
+  if (!busy) home();
+  query.focus();
+};
+$('guide').onclick = () => {
+  if (!busy) {
+    home();
+    results(fieldGuide);
+  }
+};
+$('about').onclick = () => $('details').showModal();
+$('dismiss').onclick = () => $('details').close();
+for (const button of $('suggestions').children) {
+  button.onclick = () => {
+    if (busy) return;
+    query.value = button.textContent.trim();
+    $('search').requestSubmit();
+  };
+}
+
+$('search').onsubmit = async (event) => {
+  event.preventDefault();
+  if (busy || !query.value) return;
+  busy = true;
+  const attempt = generation;
+  const term = query.value;
+  const pending = vault.search(term);
+  query.value = $('notice').textContent = '';
+  query.focus();
+  $('search').setAttribute('aria-busy', 'true');
+  try {
+    const unlocked = await pending;
+    if (generation !== attempt) {
+      if (unlocked) vault.closeSession(unlocked);
+      return;
+    }
+    if (!unlocked) {
+      const catalog = await index;
+      if (generation === attempt) results(find(term, catalog));
+      return;
+    }
+    session = unlocked;
+    lastActivity = lastTouch = Date.now();
+    home();
+    $('details').close();
+    $('public').hidden = true;
+    $('journal').hidden = false;
+    edit(session.entries[0]);
+  } catch (error) {
+    if (generation !== attempt) return;
+    const catalog = await index;
+    if (generation !== attempt) return;
+    results(find(term, catalog));
+    $('notice').textContent =
+      error instanceof TypeError ? 'Search interrupted. Check your connection.' : error.message;
+  } finally {
+    busy = false;
+    $('search').removeAttribute('aria-busy');
+  }
+};
+
+function today() {
+  const d = new Date();
+  return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+}
+
+function renderList() {
+  const filter = $('filter').value.toLowerCase();
+  const list = $('entries');
+  list.replaceChildren();
+  for (const entry of session.entries) {
+    const names = (entry.files ?? []).map((file) => file.name);
+    if (
+      ![entry.title, entry.body, entry.date, ...names].some((s) => s.toLowerCase().includes(filter))
+    )
+      continue;
+    const button = document.createElement('button');
+    button.append(
+      node('small', entry.date),
+      node('strong', entry.title || entry.body.trim().slice(0, 60) || names[0]),
+    );
+    button.classList.toggle('active', current === entry.id);
+    button.onclick = () => {
+      if (canLeave()) edit(entry);
+    };
+    list.append(button);
+  }
+  if (!list.childElementCount)
+    list.append(node('p', filter ? 'No matching entries' : 'Your first entry starts here.'));
+}
+
+function fileSize(size) {
+  if (size < 1024) return size + ' B';
+  if (size < 1024 * 1024) return (size / 1024).toFixed(1) + ' KiB';
+  return (size / 1024 / 1024).toFixed(1) + ' MiB';
+}
+
+async function downloadFile(file, button) {
+  const active = session;
+  const draft = files;
+  button.disabled = true;
+  $('file-status').textContent = 'Decrypting…';
+  try {
+    const blob = await vault.download(active, current, file);
+    if (session !== active || files !== draft || !button.isConnected) return;
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = file.name.replace(/[\\/\u0000-\u001f]/g, '_');
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    $('file-status').textContent = 'Downloaded copies are not encrypted by Willow.';
+  } catch (error) {
+    if (session === active && files === draft) $('file-status').textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function renderFiles() {
+  $('files').replaceChildren();
+  $('file-status').textContent = '';
+  const { max_files, max_upload } = session.config;
+  $('limits').textContent = max_files + ' per entry · ' + max_upload / 1048576 + ' MiB per save';
+  for (const file of files) {
+    const item = document.createElement('li');
+    const label = node('div', file.name);
+    const pending = pendingFiles.has(file.id);
+    label.append(node('small', fileSize(file.size) + (pending ? ' · Pending save' : '')));
+    item.append(label);
+    if (!pending) {
+      const download = node('button', 'Download');
+      download.setAttribute('aria-label', 'Download ' + file.name);
+      download.onclick = () => downloadFile(file, download);
+      item.append(download);
+    }
+    const remove = node('button', 'Remove');
+    remove.setAttribute('aria-label', 'Remove ' + file.name);
+    remove.onclick = () => {
+      if (saving) return;
+      files = files.filter((f) => f.id !== file.id);
+      pendingFiles.delete(file.id);
+      renderFiles();
+      changed();
+    };
+    item.append(remove);
+    $('files').append(item);
+  }
+}
+
+function selectFiles(selected) {
+  if (!session || saving || !selected.length) return;
+  const { max_files, max_upload } = session.config;
+  const total = [...pendingFiles.values(), ...selected].reduce((n, f) => n + f.size, 0);
+  if (files.length + selected.length > max_files || total > max_upload) {
+    $('file-status').textContent = 'Selection exceeds the limit. Choose fewer or smaller files.';
+    return;
+  }
+  for (const file of selected) {
+    const id = crypto.randomUUID().replaceAll('-', '');
+    files.push({ id, name: file.name, size: file.size });
+    pendingFiles.set(id, file);
+  }
+  changed();
+  renderFiles();
+}
+
+$('attach').onclick = () => $('picker').click();
+$('picker').onchange = (event) => {
+  selectFiles([...event.target.files]);
+  event.target.value = '';
+};
+for (const type of ['dragover', 'drop']) {
+  window.addEventListener(type, (event) => {
+    if (!event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+    if (type === 'drop' && $('page').contains(event.target))
+      selectFiles([...event.dataTransfer.files]);
+  });
+}
+
+function edit(entry) {
+  current = entry?.id;
+  pendingFiles.clear();
+  files = [...(entry?.files ?? [])];
+  renderFiles();
+  dirty = false;
+  $('title').value = entry?.title ?? '';
+  $('body').value = entry?.body ?? '';
+  $('date').value = entry?.date ?? today();
+  $('status').textContent = entry ? 'Saved' : 'New entry';
+  $('remove').hidden = !entry;
+  renderList();
+}
+
+function canLeave() {
+  return !saving && (!dirty || confirm('Discard unsaved changes?'));
+}
+function savingState(value) {
+  saving = value;
+  $('attach').disabled = value;
+  fields.forEach((el) => (el.readOnly = value));
+  $('save').disabled = $('remove').disabled = $('new').disabled = value;
+}
+async function persist(remove) {
+  if (saving || !session) return;
+  const active = session;
+  const entries = active.entries.filter((e) => e.id !== current);
+  let entry;
+  if (remove) {
+    if (!current || !confirm('Delete this entry permanently?')) return;
+  } else {
+    if (!$('date').reportValidity()) return;
+    entry = {
+      id: current ?? crypto.randomUUID(),
+      date: $('date').value,
+      title: $('title').value.trim(),
+      body: $('body').value,
+      files: [...files],
+    };
+    if (!entry.title && !entry.body.trim() && !files.length) {
+      $('status').textContent = 'Add a title, text or a file first.';
+      return;
+    }
+    entries.unshift(entry);
+    entries.sort((a, b) => b.date.localeCompare(a.date));
+  }
+  savingState(true);
+  $('status').textContent = 'Saving…';
+  try {
+    await vault.save(active, entries, pendingFiles);
+    if (session !== active) return;
+    $('filter').value = '';
+    edit(entry ?? entries[0]);
+    $('status').textContent = remove ? 'Entry deleted' : 'Saved';
+  } catch (error) {
+    if (session === active)
+      $('status').textContent =
+        error instanceof TypeError
+          ? 'Save unconfirmed. Check your connection and retry.'
+          : error.message;
+  } finally {
+    if (session === active) savingState(false);
+  }
+}
+
+function lock() {
+  generation++;
+  if (session) vault.closeSession(session);
+  session = current = null;
+  pendingFiles.clear();
+  files = [];
+  $('picker').value = $('file-status').textContent = '';
+  $('files').replaceChildren();
+  dirty = false;
+  savingState(false);
+  fields.forEach((el) => (el.value = ''));
+  $('filter').value = $('status').textContent = '';
+  $('entries').replaceChildren();
+  $('warning').hidden = true;
+  $('journal').hidden = true;
+  $('public').hidden = false;
+  home();
+}
+
+$('exit').onclick = () => {
+  if (canLeave()) lock();
+};
+$('filter').oninput = renderList;
+$('new').onclick = () => {
+  if (!canLeave()) return;
+  edit();
+  $('title').focus();
+};
+$('save').onclick = () => persist(false);
+$('remove').onclick = () => persist(true);
+function changed() {
+  dirty = true;
+  $('status').textContent = 'Unsaved changes';
+}
+fields.forEach((el) => (el.oninput = changed));
+window.addEventListener('keydown', (e) => {
+  if (!session) return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+    e.preventDefault();
+    persist(false);
+  }
+  if (e.key === 'Escape' && canLeave()) lock();
+});
+window.addEventListener('beforeunload', (e) => {
+  if (dirty || saving) {
+    e.preventDefault();
+    e.returnValue = true;
+  }
+});
+window.addEventListener('pagehide', lock);
+
+function checkExpiry() {
+  if (!session) return;
+  const deadline = Math.min(
+    lastActivity + session.config.idle * 1000,
+    session.started + session.config.lifetime * 1000,
+  );
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) return lock();
+  $('warning').hidden = remaining > 60_000;
+  if (!$('warning').hidden) {
+    $('warning').textContent =
+      'Locking in ' + Math.ceil(remaining / 1000) + 's. Save any unsaved changes.';
+  }
+}
+document.addEventListener('visibilitychange', checkExpiry);
+setInterval(checkExpiry, 1000);
+for (const type of ['keydown', 'pointerdown', 'input', 'wheel']) {
+  window.addEventListener(
+    type,
+    async () => {
+      checkExpiry();
+      if (!session) return;
+      lastActivity = Date.now();
+      if (lastActivity - lastTouch < 30_000) return;
+      lastTouch = lastActivity;
+      const active = session;
+      try {
+        const response = await vault.touch(active);
+        if (active === session && response.status === 401) {
+          if (!dirty) lock();
+          else $('status').textContent = 'Session ended. Copy your edits before locking.';
+        }
+      } catch {
+        if (active === session) $('status').textContent = 'Offline. Save when you reconnect.';
+      }
+    },
+    { passive: true, capture: true },
+  );
+}
