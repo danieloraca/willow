@@ -2,7 +2,7 @@ mod api;
 mod store;
 
 use anyhow::{Result, ensure};
-use std::{env, path::PathBuf};
+use std::{env, net::SocketAddr, path::PathBuf};
 use store::Store;
 use zeroize::Zeroizing;
 
@@ -38,7 +38,11 @@ async fn main() -> Result<()> {
             let store = Store::open(&path)?;
             let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
             println!("Listening on http://{}", listener.local_addr()?);
-            axum::serve(listener, api::router(store)).await?;
+            axum::serve(
+                listener,
+                api::router(store).into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await?;
         }
         _ => anyhow::bail!("Usage: willow [init|serve]"),
     }

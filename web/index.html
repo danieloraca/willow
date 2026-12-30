@@ -123,10 +123,22 @@
     <main id="journal" hidden>
       <nav>
         <h2><img src="/leaf.svg" alt="" />My journal</h2>
-        <button id="exit">
-          <svg><use href="#lock" /></svg>Lock
-        </button>
+        <div class="row">
+          <button id="show-logins">Sign-ins</button>
+          <button id="exit">
+            <svg><use href="#lock" /></svg>Lock
+          </button>
+        </div>
       </nav>
+      <dialog id="logins" aria-labelledby="logins-heading">
+        <div class="row">
+          <h2 id="logins-heading">Recent sign-ins</h2>
+          <button id="close-logins" aria-label="Close sign-ins">×</button>
+        </div>
+        <p>Last 100 sign-ins, shown in your local time. A browser time zone is only a location hint.</p>
+        <select id="login-ip" aria-label="Filter by IP address" hidden></select>
+        <div id="login-list" role="status"></div>
+      </dialog>
       <p id="warning" role="alert" hidden></p>
       <div class="notebook">
         <aside>

@@ -69,6 +69,53 @@ $('guide').onclick = () => {
 };
 $('about').onclick = () => $('details').showModal();
 $('dismiss').onclick = () => $('details').close();
+
+const logins = $('logins');
+const ipFilter = $('login-ip');
+const loginList = $('login-list');
+
+function showLogins(rows) {
+  const counts = new Map();
+  for (const { ip } of rows) counts.set(ip, (counts.get(ip) ?? 0) + 1);
+  ipFilter.replaceChildren(new Option(`All IP addresses (${rows.length})`, ''));
+  for (const [ip, count] of counts) ipFilter.add(new Option(`${ip} (${count})`, ip));
+  ipFilter.hidden = counts.size < 2;
+  ipFilter.onchange = () => {
+    loginList.replaceChildren();
+    for (const login of rows) {
+      if (ipFilter.value && ipFilter.value !== login.ip) continue;
+      const item = document.createElement('div');
+      const time = new Date(login.signed_in_at * 1000).toLocaleString();
+      item.append(
+        node('strong', login.ip),
+        node('span', time + (login.current ? ' · This session' : '')),
+        node('small', 'Browser time zone: ' + (login.time_zone ?? 'Unknown')),
+      );
+      loginList.append(item);
+    }
+  };
+  ipFilter.onchange();
+}
+
+$('show-logins').onclick = async () => {
+  const active = session;
+  loginList.textContent = 'Loading…';
+  logins.showModal();
+  try {
+    const rows = await vault.logins(active);
+    if (active === session && logins.open) showLogins(rows);
+  } catch {
+    if (active === session && logins.open) loginList.textContent = 'Could not load sign-ins.';
+  }
+};
+$('close-logins').onclick = () => logins.close();
+logins.onclose = () => {
+  ipFilter.hidden = true;
+  ipFilter.onchange = null;
+  ipFilter.replaceChildren();
+  loginList.replaceChildren();
+};
+
 for (const button of $('suggestions').children) {
   button.onclick = () => {
     if (busy) return;
@@ -304,6 +351,7 @@ async function persist(remove) {
 
 function lock() {
   generation++;
+  logins.close();
   if (session) vault.closeSession(session);
   session = current = null;
   pendingFiles.clear();
@@ -338,7 +386,7 @@ function changed() {
 }
 fields.forEach((el) => (el.oninput = changed));
 window.addEventListener('keydown', (e) => {
-  if (!session) return;
+  if (!session || logins.open) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
     e.preventDefault();
     persist(false);

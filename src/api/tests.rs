@@ -61,7 +61,7 @@ fn idle_and_absolute_timeouts_disallow_reuse() {
     let start = Instant::now();
     for absolute in [false, true] {
         let mut access = Access::default();
-        let token = access.issue(true, start).unwrap();
+        let token = access.issue(1, start);
         let hash = sha256(&B64.decode(token).unwrap());
         if absolute {
             for offset in (0..LIFETIME.as_secs()).step_by(300) {
@@ -83,10 +83,10 @@ fn burst_limit_recovers_after_one_minute() {
     let mut access = Access::default();
     let now = Instant::now();
     for _ in 0..30 {
-        assert_eq!(access.issue(false, now), Err(StatusCode::UNAUTHORIZED));
+        assert_eq!(access.admit(false, now), Err(StatusCode::UNAUTHORIZED));
     }
-    assert_eq!(access.issue(true, now), Err(StatusCode::TOO_MANY_REQUESTS));
-    assert!(access.issue(true, now + WINDOW).is_ok());
+    assert_eq!(access.admit(true, now), Err(StatusCode::TOO_MANY_REQUESTS));
+    assert!(access.admit(true, now + WINDOW).is_ok());
 }
 
 async fn call(
@@ -99,6 +99,7 @@ async fn call(
     let mut request = Request::builder()
         .method(method)
         .uri(path)
+        .extension(ConnectInfo("127.0.0.1:8080".parse::<SocketAddr>().unwrap()))
         .header(AUTHORIZATION, format!("Bearer {token}"))
         .header("x-revision", "0");
     let data = if method == "PUT" {
@@ -280,11 +281,122 @@ fn upgrade_keeps_existing_encrypted_notebook() {
     drop(old);
     rusqlite::Connection::open(&path)
         .unwrap()
-        .execute_batch("DROP TABLE attachments; PRAGMA user_version=1;")
+        .execute_batch("DROP TABLE logins; DROP TABLE attachments; PRAGMA user_version=1;")
         .unwrap();
     for _ in 0..2 {
         let db = Store::open(&path).unwrap();
         assert_eq!((db.read().unwrap(), db.salt, db.verifier), expected);
         assert_eq!(db.attachment("missing").unwrap(), None);
     }
+}
+
+#[test]
+fn forwarding_only_uses_the_local_proxys_last_hop() {
+    let local = "127.0.0.1".parse().unwrap();
+    let remote = "192.0.2.1".parse().unwrap();
+    let mut headers = HeaderMap::new();
+    assert_eq!(client_ip(local, &headers), local);
+    headers.append("x-forwarded-for", "192.0.2.10".parse().unwrap());
+    headers.append(
+        "x-forwarded-for",
+        "192.0.2.11, 2001:db8::1".parse().unwrap(),
+    );
+    assert_eq!(client_ip(local, &headers).to_string(), "2001:db8::1");
+    assert_eq!(client_ip(remote, &headers), remote);
+    headers.insert("x-forwarded-for", "192.0.2.10, invalid".parse().unwrap());
+    assert_eq!(client_ip(local, &headers), local);
+}
+
+#[tokio::test]
+async fn only_successful_sign_ins_are_logged_and_sessions_can_only_tag_their_own_login_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("case.db");
+    Store::init(&path, NAME, PASS).unwrap();
+    let db = Store::open(&path).unwrap();
+    let proof = B64.encode(&store::derive(NAME, PASS, &db.salt)[32..]);
+    let app = router(db);
+    let wrong = B64.encode([0; 32]);
+    assert_eq!(
+        call(&app, "POST", "/search", &wrong, vec![]).await.1,
+        "null"
+    );
+    let mut tokens = Vec::new();
+    for ip in ["100.64.1.1", "2001:db8::2"] {
+        let request = Request::post("/search")
+            .extension(ConnectInfo("127.0.0.1:1234".parse::<SocketAddr>().unwrap()))
+            .header(AUTHORIZATION, format!("Bearer {proof}"))
+            .header("x-forwarded-for", ip)
+            .body(Body::empty())
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        let data = to_bytes(response.into_body(), 4096).await.unwrap();
+        let snapshot: serde_json::Value = serde_json::from_slice(&data).unwrap();
+        tokens.push(snapshot["token"].as_str().unwrap().to_owned());
+    }
+    for (zone, expected) in [
+        ("bad zone", StatusCode::BAD_REQUEST),
+        ("Europe/London", StatusCode::NO_CONTENT),
+        ("UTC", StatusCode::NO_CONTENT),
+    ] {
+        let request = Request::post("/session")
+            .header(AUTHORIZATION, format!("Bearer {}", tokens[0]))
+            .header("x-time-zone", zone)
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(request).await.unwrap().status(),
+            expected
+        );
+    }
+    let (status, bytes) = call(&app, "GET", "/session", &tokens[1], vec![]).await;
+    assert_eq!(status, StatusCode::OK);
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["ip"], "2001:db8::2");
+    assert!(rows[0]["time_zone"].is_null());
+    assert_eq!(rows[0]["current"], true);
+    assert_eq!(rows[1]["ip"], "100.64.1.1");
+    assert_eq!(rows[1]["time_zone"], "Europe/London");
+    assert_eq!(rows[1]["current"], false);
+    assert!(rows[1]["signed_in_at"].as_i64().unwrap() > 0);
+    assert_eq!(
+        call(&app, "DELETE", "/session", &tokens[1], vec![]).await.0,
+        StatusCode::NO_CONTENT
+    );
+    for denied in [&tokens[1], &proof] {
+        assert_eq!(
+            call(&app, "GET", "/session", denied, vec![]).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    drop(app);
+    let reopened = Store::open(&path).unwrap();
+    let persisted = serde_json::to_value(reopened.logins(0).unwrap()).unwrap();
+    assert_eq!(persisted[1]["time_zone"], "Europe/London");
+    assert_eq!(persisted[0]["current"], false);
+}
+
+#[test]
+fn upgrade_v2_keeps_attachments_and_limits_login_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v2.db");
+    Store::init(&path, NAME, PASS).unwrap();
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "DROP TABLE logins; PRAGMA user_version=2;
+         INSERT INTO attachments VALUES ('sample', x'0102');",
+        )
+        .unwrap();
+    let mut store = Store::open(&path).unwrap();
+    let initial = store.read().unwrap();
+    for i in 1..=101 {
+        store.login(IpAddr::from([192, 0, 2, i])).unwrap();
+    }
+    let rows = serde_json::to_value(store.logins(0).unwrap()).unwrap();
+    assert_eq!(rows.as_array().unwrap().len(), 100);
+    assert_eq!(rows[0]["ip"], "192.0.2.101");
+    assert_eq!(rows[99]["ip"], "192.0.2.2");
+    assert_eq!(store.read().unwrap(), initial);
+    assert_eq!(store.attachment("sample").unwrap(), Some(vec![1, 2]));
 }

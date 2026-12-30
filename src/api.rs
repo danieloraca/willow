@@ -1,7 +1,7 @@
 use axum::{
     Json, Router,
     body::Bytes,
-    extract::{DefaultBodyLimit, Multipart, Path, Request, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Multipart, Path, Request, State},
     http::{HeaderMap, StatusCode, header::AUTHORIZATION},
     middleware::{self, Next},
     response::{Html, Response},
@@ -11,6 +11,7 @@ use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use serde::Serialize;
 use std::{
     collections::VecDeque,
+    net::{IpAddr, SocketAddr},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -34,6 +35,7 @@ struct Service {
 }
 
 struct Session {
+    login_id: i64,
     digest: [u8; 32],
     issued: Instant,
     last: Instant,
@@ -46,7 +48,7 @@ struct Access {
 }
 
 impl Access {
-    fn issue(&mut self, valid: bool, now: Instant) -> ApiResult<String> {
+    fn admit(&mut self, valid: bool, now: Instant) -> ApiResult<()> {
         self.failures.retain(|t| now.duration_since(*t) < WINDOW);
         if self.failures.len() >= 30 {
             return Err(StatusCode::TOO_MANY_REQUESTS);
@@ -55,19 +57,24 @@ impl Access {
             self.failures.push_back(now);
             return Err(StatusCode::UNAUTHORIZED);
         }
+        Ok(())
+    }
+
+    fn issue(&mut self, login_id: i64, now: Instant) -> String {
         let token = random::<32>();
         if self.sessions.len() >= 8 {
             self.sessions.pop_front();
         }
         self.sessions.push_back(Session {
+            login_id,
             digest: sha256(&token),
             issued: now,
             last: now,
         });
-        Ok(B64.encode(token))
+        B64.encode(token)
     }
 
-    fn check(&mut self, digest: &[u8; 32], logout: bool, now: Instant) -> ApiResult<()> {
+    fn check(&mut self, digest: &[u8; 32], logout: bool, now: Instant) -> ApiResult<i64> {
         self.sessions.retain(|s| {
             now.duration_since(s.last) < IDLE && now.duration_since(s.issued) < LIFETIME
         });
@@ -76,12 +83,13 @@ impl Access {
             .iter()
             .position(|s| bool::from(s.digest.ct_eq(digest)))
             .ok_or(StatusCode::UNAUTHORIZED)?;
+        let login_id = self.sessions[index].login_id;
         if logout {
             self.sessions.remove(index);
         } else {
             self.sessions[index].last = now;
         }
-        Ok(())
+        Ok(login_id)
     }
 }
 
@@ -97,7 +105,18 @@ fn credential(headers: &HeaderMap) -> ApiResult<[u8; 32]> {
 }
 
 impl Service {
-    fn authorize(&self, headers: &HeaderMap, logout: bool) -> ApiResult<()> {
+    async fn with_store<T: Send + 'static>(
+        self: &Arc<Self>,
+        operation: impl FnOnce(&mut Store) -> anyhow::Result<T> + Send + 'static,
+    ) -> ApiResult<T> {
+        let app = self.clone();
+        tokio::task::spawn_blocking(move || operation(&mut app.db.lock().unwrap()))
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+    }
+
+    fn authorize(&self, headers: &HeaderMap, logout: bool) -> ApiResult<i64> {
         let digest = credential(headers)?;
         self.access
             .lock()
@@ -136,21 +155,40 @@ struct Snapshot {
     sealed: String,
 }
 
-async fn search(State(app): State<App>, headers: HeaderMap) -> ApiResult<Json<Option<Snapshot>>> {
+fn client_ip(peer: IpAddr, headers: &HeaderMap) -> IpAddr {
+    // Only the local reverse proxy is trusted. Use the hop it appended or replaced.
+    if !peer.is_loopback() {
+        return peer;
+    }
+    headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .next_back()
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.rsplit(',').next())
+        .and_then(|ip| ip.trim().parse::<IpAddr>().ok())
+        .map(|ip| ip.to_canonical())
+        .unwrap_or(peer)
+}
+
+async fn search(
+    State(app): State<App>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Option<Snapshot>>> {
     let valid = credential(&headers)?.ct_eq(&app.verifier);
     let result = app
         .access
         .lock()
         .unwrap()
-        .issue(valid.into(), Instant::now());
-    let token = match result {
+        .admit(valid.into(), Instant::now());
+    match result {
         Err(StatusCode::UNAUTHORIZED) => return Ok(Json(None)),
         other => other?,
     };
-    let (revision, data) = tokio::task::spawn_blocking(move || app.db.lock().unwrap().read())
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let ip = client_ip(peer.ip(), &headers);
+    let (login_id, revision, data) = app.with_store(move |db| db.login(ip)).await?;
+    let token = app.access.lock().unwrap().issue(login_id, Instant::now());
     Ok(Json(Some(Snapshot {
         token,
         revision,
@@ -220,10 +258,7 @@ async fn save(
     let changes = changes(form).await?;
     // A session may have been locked while a large upload was in flight.
     app.authorize(&headers, false)?;
-    let saved = tokio::task::spawn_blocking(move || app.db.lock().unwrap().save(revision, changes))
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let saved = app.with_store(move |db| db.save(revision, changes)).await?;
     if !saved {
         return Err(StatusCode::CONFLICT);
     }
@@ -239,16 +274,33 @@ async fn download(
     if !valid_id(&id) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let data = tokio::task::spawn_blocking(move || app.db.lock().unwrap().attachment(&id))
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let data = app.with_store(move |db| db.attachment(&id)).await?;
     data.map(Bytes::from).ok_or(StatusCode::NOT_FOUND)
 }
 
 async fn touch(State(app): State<App>, headers: HeaderMap) -> ApiResult<StatusCode> {
-    app.authorize(&headers, false)?;
+    let login_id = app.authorize(&headers, false)?;
+    if let Some(value) = headers.get("x-time-zone") {
+        let zone = value.to_str().map_err(|_| StatusCode::BAD_REQUEST)?;
+        if !(1..=64).contains(&zone.len())
+            || !zone
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"/_+-:".contains(&b))
+        {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        let zone = zone.to_owned();
+        app.with_store(move |db| db.set_time_zone(login_id, &zone))
+            .await?;
+    }
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn logins(State(app): State<App>, headers: HeaderMap) -> ApiResult<Json<Vec<store::Login>>> {
+    let login_id = app.authorize(&headers, false)?;
+    app.with_store(move |db| db.logins(login_id))
+        .await
+        .map(Json)
 }
 
 async fn lock(State(app): State<App>, headers: HeaderMap) -> ApiResult<StatusCode> {
@@ -299,7 +351,7 @@ pub fn router(store: Store) -> Router {
             put(save).layer(DefaultBodyLimit::max(MAX_BYTES + MAX_UPLOAD + 65536)),
         )
         .route("/files/{id}", get(download))
-        .route("/session", post(touch).delete(lock));
+        .route("/session", get(logins).post(touch).delete(lock));
     for (url, mime, contents) in [
         ("/style.css", "text/css", include_str!("../web/style.css")),
         ("/app.js", "text/javascript", include_str!("../web/app.js")),

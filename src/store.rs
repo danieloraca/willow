@@ -1,4 +1,5 @@
 use std::fs::OpenOptions;
+use std::net::IpAddr;
 use std::num::NonZeroU32;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
@@ -9,6 +10,7 @@ use ring::{
     rand::{SecureRandom, SystemRandom},
 };
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use serde::Serialize;
 use zeroize::Zeroizing;
 
 pub const ITERATIONS: u32 = 600_000;
@@ -28,6 +30,22 @@ const ADD_FILES: &str = "CREATE TABLE attachments (
     id TEXT PRIMARY KEY, sealed BLOB NOT NULL
 ) STRICT;
 PRAGMA user_version=2;";
+
+const ADD_LOGINS: &str = "CREATE TABLE logins (
+    id INTEGER PRIMARY KEY,
+    signed_in_at INTEGER NOT NULL DEFAULT (unixepoch()),
+    ip TEXT NOT NULL,
+    time_zone TEXT
+) STRICT;
+PRAGMA user_version=3;";
+
+#[derive(Serialize)]
+pub struct Login {
+    signed_in_at: i64,
+    ip: String,
+    time_zone: Option<String>,
+    current: bool,
+}
 
 pub fn random<const N: usize>() -> [u8; N] {
     let mut value = [0u8; N];
@@ -107,6 +125,7 @@ impl Store {
             ) STRICT;",
         )?;
         tx.execute_batch(ADD_FILES)?;
+        tx.execute_batch(ADD_LOGINS)?;
         tx.execute(
             "INSERT INTO notebook VALUES (1, ?1, ?2, 0, ?3)",
             params![salt, verifier, sealed],
@@ -119,15 +138,18 @@ impl Store {
         let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
             .context("Cannot open database. For a new notebook, run willow init first")?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        ensure!(matches!(version, 1 | 2), "Unknown database version");
+        ensure!(matches!(version, 1..=3), "Unknown database version");
         let (salt, verifier) = db.query_row(
             "SELECT salt, verifier FROM notebook WHERE id=1",
             [],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
-        if version == 1 {
+        if version < 3 {
             let tx = db.transaction()?;
-            tx.execute_batch(ADD_FILES)?;
+            if version == 1 {
+                tx.execute_batch(ADD_FILES)?;
+            }
+            tx.execute_batch(ADD_LOGINS)?;
             tx.commit()?;
         }
         Ok(Self { db, salt, verifier })
@@ -139,6 +161,39 @@ impl Store {
             [],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?)
+    }
+
+    pub fn login(&mut self, ip: IpAddr) -> Result<(i64, i64, Vec<u8>)> {
+        let (revision, sealed) = self.read()?;
+        let tx = self.db.transaction()?;
+        tx.execute("INSERT INTO logins (ip) VALUES (?1)", [ip.to_string()])?;
+        let id = tx.last_insert_rowid();
+        tx.execute("DELETE FROM logins WHERE id <= ?1", [id - 100])?;
+        tx.commit()?;
+        Ok((id, revision, sealed))
+    }
+
+    pub fn set_time_zone(&self, login_id: i64, zone: &str) -> Result<()> {
+        self.db.execute(
+            "UPDATE logins SET time_zone=?1 WHERE id=?2 AND time_zone IS NULL",
+            params![zone, login_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn logins(&self, current: i64) -> Result<Vec<Login>> {
+        let mut statement = self
+            .db
+            .prepare("SELECT signed_in_at, ip, time_zone, id=?1 FROM logins ORDER BY id DESC")?;
+        let rows = statement.query_map([current], |row| {
+            Ok(Login {
+                signed_in_at: row.get(0)?,
+                ip: row.get(1)?,
+                time_zone: row.get(2)?,
+                current: row.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     pub fn attachment(&self, id: &str) -> Result<Option<Vec<u8>>> {

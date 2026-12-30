@@ -70,11 +70,29 @@ export async function search(term) {
     );
     const entries = JSON.parse(new TextDecoder().decode(plain));
     if (!Array.isArray(entries)) throw new Error();
+    // A public search must never send a time zone. A missing hint mustn't block an unlock.
+    reportTimeZone(token).catch(() => {});
     return { key, token, revision, entries, config, started };
   } catch {
     closeSession({ token });
     throw new Error('Could not verify saved data. No changes made. Check your backup.');
   }
+}
+
+async function reportTimeZone(token) {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (zone) {
+    await request('/session', {
+      method: 'POST',
+      headers: { ...headers(token), 'X-Time-Zone': zone },
+    });
+  }
+}
+
+export async function logins(session) {
+  const response = await request('/session', { headers: headers(session.token) });
+  if (!response.ok) throw new Error('Sign-in history unavailable.');
+  return response.json();
 }
 
 function fileParams(entryId, id, iv) {
