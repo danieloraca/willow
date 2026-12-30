@@ -28,9 +28,19 @@ The script needs Bash, Git, Cargo, a C compiler, `flock`, Python 3 with SQLite, 
 2. It checks the existing service, saves the executable, stops Willow and takes a verified SQLite backup. Keep the private backup directory it prints under `/var/backups/` until you have checked the update. Backups accumulate until you remove them.
 3. It installs the binary, starts Willow and checks the local `/config` endpoint. Check the usual HTTPS address separately to verify the proxy.
 
-If startup or the health check fails, the script restores the previous binary and rolls back a database migration if needed. If the journal revision changed after migration, it leaves Willow stopped to protect the edits. Inspect the backup directory and `sudo journalctl -u willow.service -n 50 --no-pager` before recovering manually. The Git checkout stays at the fetched revision.
+If startup or the health check fails, the script restores the previous binary and rolls back a database migration if needed. If the database revision changed after migration, it leaves Willow stopped to protect the edits. Inspect the backup directory and run `sudo systemctl status willow.service -n 50 --no-pager` before recovering manually. The Git checkout stays at the fetched revision.
 
 Run `bash tests/deploy.sh` as a regular user on Linux to exercise the deployment with a temporary Git remote and SQLite database. The test simulates Cargo, sudo, systemd and HTTP.
+
+## Optional LAN shortcut
+
+The separate `willow-lan` binary redirects visits to the LAN root URL to Willow's HTTPS address. Clients must be able to reach that destination. The shortcut serves no app or API routes.
+
+1. Build with `cargo build --release --locked --bin willow-lan` and install `target/release/willow-lan` at `/usr/local/bin/willow-lan`.
+2. Set `WILLOW_LAN_BIND` to the Pi's private IPv4 address and port and `WILLOW_HTTPS_URL` to the full HTTPS root URL in `/etc/willow-lan-redirect.conf`. Use one `NAME=value` per line.
+3. Install [the shortcut unit](deploy/willow-lan-redirect.service) under `/etc/systemd/system/`, then run `sudo systemctl daemon-reload` and `sudo systemctl enable --now willow-lan-redirect.service`.
+
+The main deployment script leaves this service alone. After changing its binary or configuration, restart it with `sudo systemctl restart willow-lan-redirect.service`.
 
 ## Refresh the index
 

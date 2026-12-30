@@ -1,0 +1,22 @@
+[Unit]
+Description=Willow LAN shortcut
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+EnvironmentFile=/etc/willow-lan-redirect.conf
+ExecStart=/usr/local/bin/willow-lan
+Restart=on-failure
+RestartSec=10
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET
+CapabilityBoundingSet=
+LimitNOFILE=256
+
+[Install]
+WantedBy=multi-user.target
