@@ -141,6 +141,12 @@ nav button {
   position: relative;
   isolation: isolate;
 }
+#public nav button {
+  padding: 0 14px;
+  border-radius: 24px;
+  background: var(--panel);
+  box-shadow: 0 2px 12px #0e241b12;
+}
 #scene {
   position: fixed;
   inset: 0;
@@ -161,6 +167,17 @@ nav button {
   text-align: center;
   padding-top: max(12px, calc(19svh - 82px));
   padding-bottom: 40px;
+}
+@media (min-width: 900px) {
+  .hero {
+    position: relative;
+    left: 8vw;
+  }
+}
+@media (max-width: 899px) {
+  .hero h1 {
+    padding-left: 15vw;
+  }
 }
 h1 {
   font: normal clamp(76px, 11.5vh, 122px)/1 var(--serif);
@@ -269,6 +286,9 @@ textarea::placeholder {
 .open #home {
   flex-direction: row;
   gap: 10px;
+  border-radius: 40px;
+  background: var(--panel);
+  padding: 3px 18px 6px;
 }
 .open #suggestions {
   display: none;
@@ -536,7 +556,7 @@ small {
     padding-top: max(12px, calc(17svh - 70px));
   }
   h1 {
-    font-size: clamp(64px, 10vh, 86px);
+    font-size: clamp(60px, 10vh, min(20vw, 86px));
     margin-bottom: 24px;
   }
   #search {
