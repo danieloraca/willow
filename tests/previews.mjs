@@ -1,6 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { linksIn, mediaType, previewFor } from '../web/previews.js';
+import { linksIn, mediaType, photoGesture, previewFor } from '../web/previews.js';
+
+test('horizontal swipes navigate photos, taps dismiss, and other drags do neither', () => {
+  assert.equal(photoGesture(-100, 20), 'next');
+  assert.equal(photoGesture(60, -15), 'previous');
+  assert.equal(photoGesture(0, 0), 'tap');
+  assert.equal(photoGesture(-4, 6), 'tap');
+  assert.equal(photoGesture(35, 0), 'ignore');
+  assert.equal(photoGesture(15, -120), 'ignore');
+  assert.equal(photoGesture(-80, 72), 'ignore');
+});
 
 test('recognizes older attachments and only assigns passive media types', () => {
   assert.equal(mediaType('walk.MOV'), 'video/quicktime');

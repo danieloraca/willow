@@ -62,29 +62,111 @@ export function previewFor(url) {
   return { type: mediaType(url.pathname), src: url.href };
 }
 
-function enlarge(button, photo) {
+// Include offscreen attachments without fetching them until they are selected.
+const lazyPhotos = new WeakMap();
+
+function viewerButton(label, text, action) {
+  const button = document.createElement('button');
+  button.textContent = text;
+  button.setAttribute('aria-label', label);
+  button.onclick = action;
+  return button;
+}
+
+export function photoGesture(dx, dy) {
+  if (Math.hypot(dx, dy) < 10) return 'tap';
+  if (Math.abs(dx) < 40 || Math.abs(dx) < 1.5 * Math.abs(dy)) return 'ignore';
+  return dx < 0 ? 'next' : 'previous';
+}
+
+function enableSwipes(stage, navigate, close) {
+  let start;
+  stage.onpointerdown = (event) => {
+    start = null;
+    if (!event.isPrimary || event.button !== 0) return;
+    stage.setPointerCapture(event.pointerId);
+    start = event;
+  };
+  stage.onpointercancel = () => (start = null);
+  stage.onpointerup = (event) => {
+    if (start?.pointerId !== event.pointerId) return;
+    const gesture = photoGesture(event.clientX - start.clientX, event.clientY - start.clientY);
+    start = null;
+    if (gesture === 'tap') close();
+    if (gesture === 'next') navigate(1);
+    if (gesture === 'previous') navigate(-1);
+  };
+}
+
+function enlarge(button) {
+  const slots = [...button.closest('#page').querySelectorAll('.preview')].filter(
+    (slot) => lazyPhotos.has(slot) || slot.querySelector('.enlarge'),
+  );
+  let index = slots.indexOf(button.parentElement);
   const viewer = document.createElement('dialog');
   viewer.className = 'photo-viewer';
-  viewer.setAttribute('aria-label', photo.alt);
-  const close = document.createElement('button');
-  close.textContent = '×';
-  close.setAttribute('aria-label', 'Close photo');
+  viewer.setAttribute('aria-label', 'Photo viewer');
+  const stage = document.createElement('section');
+  stage.className = 'photo-stage';
+  const close = () => viewer.close();
+  const previous = viewerButton('Previous photo', '‹', () => navigate(-1));
+  const next = viewerButton('Next photo', '›', () => navigate(1));
+  const position = document.createElement('output');
+  position.setAttribute('aria-live', 'polite');
+  viewer.append(stage, viewerButton('Close photo', '×', close));
+  if (slots.length > 1) viewer.append(previous, next, position);
 
-  // Move the existing image without fetching it again or shifting the journal.
-  button.style.height = button.getBoundingClientRect().height + 'px';
-  button.after(viewer);
-  viewer.append(photo, close);
-  viewer.onclick = () => viewer.close();
+  let restore,
+    request = 0;
+  async function show() {
+    const current = ++request;
+    restore?.();
+    restore = null;
+    const slot = slots[index];
+    previous.setAttribute('aria-disabled', String(index === 0));
+    next.setAttribute('aria-disabled', String(index === slots.length - 1));
+    position.textContent = index + 1 + ' / ' + slots.length;
+    stage.textContent = 'Loading photo…';
+    await lazyPhotos.get(slot)?.();
+    if (!viewer.open || current !== request) return;
+    const thumbnail = slot.querySelector('.enlarge');
+    const photo = thumbnail?.querySelector('img');
+    if (!photo) {
+      stage.textContent = 'Photo unavailable.';
+      return;
+    }
+
+    // Reuse the image without another request or a jump in the entry behind it.
+    thumbnail.style.height = thumbnail.getBoundingClientRect().height + 'px';
+    stage.replaceChildren(photo);
+    restore = () => {
+      thumbnail.append(photo);
+      thumbnail.style.height = '';
+    };
+  }
+
+  function navigate(step) {
+    if (!slots[index + step]) return;
+    index += step;
+    show();
+  }
+
+  enableSwipes(stage, navigate, close);
   viewer.onkeydown = (event) => {
     // Let the native dialog handle Escape before the journal's lock shortcut.
     if (event.key === 'Escape') event.stopPropagation();
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      event.preventDefault();
+      navigate(event.key === 'ArrowLeft' ? -1 : 1);
+    }
   };
   viewer.onclose = () => {
-    button.append(photo);
-    button.style.height = '';
+    restore?.();
     viewer.remove();
   };
+  button.after(viewer);
   viewer.showModal();
+  show();
 }
 
 function media(type, label, src) {
@@ -97,7 +179,8 @@ function media(type, label, src) {
     preview.className = 'enlarge';
     preview.setAttribute('aria-label', 'Enlarge ' + label);
     preview.setAttribute('aria-haspopup', 'dialog');
-    preview.onclick = () => enlarge(preview, el);
+    el.draggable = false;
+    preview.onclick = () => enlarge(preview);
     preview.append(el);
   } else {
     el.controls = true;
@@ -122,20 +205,31 @@ export function previewFile(item, file, load, signal) {
   slot.textContent = 'Loading preview…';
   item.prepend(slot);
 
-  // Fetch and decrypt only attachments near the viewport.
+  async function display() {
+    observer.disconnect();
+    try {
+      const blob = await load();
+      if (signal.aborted) return;
+      const src = URL.createObjectURL(blob.slice(0, blob.size, type));
+      signal.addEventListener('abort', () => URL.revokeObjectURL(src), { once: true });
+      const preview = media(type, file.name, src);
+      const photo = preview.querySelector('img');
+      if (photo) await photo.decode();
+      if (!signal.aborted) slot.replaceChildren(preview);
+    } catch {
+      slot.textContent = 'Preview unavailable.';
+    } finally {
+      lazyPhotos.delete(slot);
+    }
+  }
+
+  // Scrolling and gallery navigation share the same download and decryption.
+  let loading;
+  const start = () => (loading ??= display());
+  if (type.startsWith('image/')) lazyPhotos.set(slot, start);
   const observer = new IntersectionObserver(
-    async (entries) => {
-      if (!entries.some((entry) => entry.isIntersecting) || signal.aborted) return;
-      observer.disconnect();
-      try {
-        const blob = await load();
-        if (signal.aborted) return;
-        const src = URL.createObjectURL(blob.slice(0, blob.size, type));
-        signal.addEventListener('abort', () => URL.revokeObjectURL(src), { once: true });
-        slot.replaceChildren(media(type, file.name, src));
-      } catch {
-        slot.textContent = 'Preview unavailable.';
-      }
+    (entries) => {
+      if (!signal.aborted && entries.some((entry) => entry.isIntersecting)) start();
     },
     { rootMargin: '200px' },
   );
