@@ -1,6 +1,7 @@
 import './landscape.js';
 import { articleUrl, fieldGuide, find, loadIndex } from './guide.js';
 import * as vault from './vault.js';
+import { mediaType, previewFile, renderLinks } from './previews.js';
 
 const index = loadIndex();
 const $ = (id) => document.getElementById(id);
@@ -8,6 +9,7 @@ const query = $('query');
 const fields = [$('title'), $('body'), $('date')];
 let files = [];
 const pendingFiles = new Map();
+let previews = new AbortController();
 let session = null;
 let current,
   dirty = false,
@@ -131,7 +133,13 @@ function journalView(historyOpen) {
   $('journal-heading').textContent = historyOpen ? 'Sign-ins' : 'My journal';
   $('notebook').hidden = $('show-logins').hidden = historyOpen;
   logins.hidden = $('back-journal').hidden = !historyOpen;
-  if (historyOpen) loadLogins();
+  if (historyOpen) {
+    clearPreviews();
+    loadLogins();
+  } else if (session) {
+    renderFiles();
+    renderLinks($('links'), $('body').value);
+  }
 }
 
 function navigateJournal() {
@@ -268,7 +276,15 @@ async function downloadFile(file, button) {
   }
 }
 
+function clearPreviews() {
+  previews.abort();
+  $('files').replaceChildren();
+  $('links').replaceChildren();
+}
+
 function renderFiles() {
+  previews.abort();
+  previews = new AbortController();
   $('files').replaceChildren();
   $('file-status').textContent = '';
   const { max_files, max_upload } = session.config;
@@ -276,7 +292,14 @@ function renderFiles() {
   for (const file of files) {
     const item = document.createElement('li');
     const label = node('div', file.name);
-    const pending = pendingFiles.has(file.id);
+    const pending = pendingFiles.get(file.id);
+    const { signal } = previews;
+    previewFile(
+      item,
+      file,
+      () => pending ?? vault.download(session, current, file, signal),
+      signal,
+    );
     label.append(node('small', fileSize(file.size) + (pending ? ' · Pending save' : '')));
     item.append(label);
     if (!pending) {
@@ -309,7 +332,7 @@ function selectFiles(selected) {
   }
   for (const file of selected) {
     const id = crypto.randomUUID().replaceAll('-', '');
-    files.push({ id, name: file.name, size: file.size });
+    files.push({ id, name: file.name, size: file.size, type: mediaType(file.name, file.type) });
     pendingFiles.set(id, file);
   }
   changed();
@@ -331,6 +354,7 @@ for (const type of ['dragover', 'drop']) {
 }
 
 function edit(entry) {
+  $('links').replaceChildren();
   current = entry?.id;
   pendingFiles.clear();
   files = [...(entry?.files ?? [])];
@@ -338,6 +362,7 @@ function edit(entry) {
   dirty = false;
   $('title').value = entry?.title ?? '';
   $('body').value = entry?.body ?? '';
+  renderLinks($('links'), $('body').value);
   $('date').value = entry?.date ?? today();
   $('status').textContent = entry ? 'Saved' : 'New entry';
   $('remove').hidden = !entry;
@@ -397,14 +422,14 @@ async function persist(remove) {
 
 function lock() {
   generation++;
-  journalView(false);
   if (location.hash === '#sign-ins') history.replaceState(null, '', location.pathname);
   if (session) vault.closeSession(session);
   session = current = null;
+  journalView(false);
   pendingFiles.clear();
   files = [];
   $('picker').value = $('file-status').textContent = '';
-  $('files').replaceChildren();
+  clearPreviews();
   dirty = false;
   savingState(false);
   fields.forEach((el) => (el.value = ''));
@@ -432,6 +457,7 @@ function changed() {
   $('status').textContent = 'Unsaved changes';
 }
 fields.forEach((el) => (el.oninput = changed));
+$('body').addEventListener('input', () => renderLinks($('links'), $('body').value));
 window.addEventListener('keydown', (e) => {
   if (!session) return;
   if (!logins.hidden) {

@@ -338,7 +338,7 @@ async fn secure(request: Request, next: Next) -> Response {
         "same-origin".parse().unwrap(),
     );
     h.insert("content-security-policy",
-        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'".parse().unwrap());
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: https:; media-src blob: https:; frame-src https:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'".parse().unwrap());
     response
 }
 
@@ -374,6 +374,11 @@ pub fn router(store: Store) -> Router {
     for (url, mime, contents) in [
         ("/style.css", "text/css", include_str!("../web/style.css")),
         ("/app.js", "text/javascript", include_str!("../web/app.js")),
+        (
+            "/previews.js",
+            "text/javascript",
+            include_str!("../web/previews.js"),
+        ),
         (
             "/vault.js",
             "text/javascript",

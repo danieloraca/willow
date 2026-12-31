@@ -106,10 +106,11 @@ function fileParams(entryId, id, iv) {
   };
 }
 
-export async function download(session, entryId, file) {
+export async function download(session, entryId, file, signal) {
+  const timeout = AbortSignal.timeout(120_000);
   const response = await request('/files/' + encodeURIComponent(file.id), {
     headers: headers(session.token),
-    signal: AbortSignal.timeout(120_000),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
   if (!response.ok) throw new Error('Download unavailable. Check your connection and session.');
   const sealed = new Uint8Array(await response.arrayBuffer());
