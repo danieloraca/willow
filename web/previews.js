@@ -75,6 +75,7 @@ function viewerButton(label, text, action) {
 
 export function photoGesture(dx, dy) {
   if (Math.hypot(dx, dy) < 10) return 'tap';
+  if (dy >= 60 && dy >= 1.5 * Math.abs(dx)) return 'close';
   if (Math.abs(dx) < 40 || Math.abs(dx) < 1.5 * Math.abs(dy)) return 'ignore';
   return dx < 0 ? 'next' : 'previous';
 }
@@ -190,6 +191,7 @@ export function enablePhotoGestures(stage, zoom, navigate, close) {
       return;
     }
     if (view.scale > 1) return;
+    if (gesture === 'close') return close();
     if (gesture === 'next') navigate(1);
     if (gesture === 'previous') navigate(-1);
   };

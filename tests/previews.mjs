@@ -8,9 +8,12 @@ import {
   previewFor,
 } from '../web/previews.js';
 
-test('horizontal swipes navigate photos, taps dismiss, and other drags do neither', () => {
+test('horizontal swipes navigate, downward swipes dismiss and ambiguous drags are ignored', () => {
   assert.equal(photoGesture(-100, 20), 'next');
   assert.equal(photoGesture(60, -15), 'previous');
+  assert.equal(photoGesture(0, 60), 'close');
+  assert.equal(photoGesture(-30, 100), 'close');
+  assert.equal(photoGesture(0, 50), 'ignore');
   assert.equal(photoGesture(0, 0), 'tap');
   assert.equal(photoGesture(-4, 6), 'tap');
   assert.equal(photoGesture(35, 0), 'ignore');
@@ -121,6 +124,24 @@ function photoViewer() {
   }
   return { actions, pointer, tap, zoom, reset, style: photo.style, stage };
 }
+
+test('swiping down closes only a fitted photo and only on release', () => {
+  const { pointer, zoom, actions } = photoViewer();
+  zoom.onclick();
+  pointer('down', 1, 200, 100);
+  pointer('move', 1, 210, 250);
+  pointer('up', 1, 210, 250);
+  assert.deepEqual(actions, []);
+
+  zoom.onclick();
+  pointer('down', 1, 200, 100);
+  pointer('cancel', 1, 210, 250);
+  pointer('down', 1, 200, 100);
+  pointer('move', 1, 210, 250);
+  assert.deepEqual(actions, []);
+  pointer('up', 1, 210, 250);
+  assert.deepEqual(actions, ['close']);
+});
 
 test('pinching holds the off-centre focal point, pans with the remaining finger and never swipes', () => {
   const { pointer, actions, style } = photoViewer();
