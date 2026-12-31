@@ -707,13 +707,13 @@ small {
   text-overflow: ellipsis;
   font-weight: normal;
 }
-#links button:not(.open-link) {
+#links li > button:not(.open-link) {
   border: 1px solid var(--line);
   border-radius: 18px;
   padding: 7px 12px;
   font-size: 14px;
 }
-#links button:hover {
+#links li > button:hover {
   text-decoration: underline;
 }
 .preview {
@@ -744,15 +744,55 @@ small {
   height: auto;
   aspect-ratio: 16 / 9;
 }
-#files button {
+.enlarge {
+  display: block;
+  width: 100%;
+  cursor: zoom-in;
+  border-radius: 8px;
+}
+html:has(.photo-viewer[open]) {
+  overflow: hidden;
+}
+.photo-viewer {
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  cursor: zoom-out;
+}
+.photo-viewer::backdrop {
+  background: #060b0cf2;
+}
+.photo-viewer img {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  border-radius: 0;
+}
+.photo-viewer button {
+  position: absolute;
+  top: max(12px, env(safe-area-inset-top));
+  right: max(12px, env(safe-area-inset-right));
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: #000a;
+  color: white;
+  font-size: 30px;
+}
+#files li > button {
   font-size: 14px;
   min-height: 32px;
 }
-#files button:hover,
+#files li > button:hover,
 #attach:hover {
   text-decoration: underline;
 }
-#files button:last-child {
+#files li > button:last-child {
   color: var(--danger);
 }
 #file-status:not(:empty) {

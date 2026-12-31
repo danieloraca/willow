@@ -62,11 +62,44 @@ export function previewFor(url) {
   return { type: mediaType(url.pathname), src: url.href };
 }
 
+function enlarge(button, photo) {
+  const viewer = document.createElement('dialog');
+  viewer.className = 'photo-viewer';
+  viewer.setAttribute('aria-label', photo.alt);
+  const close = document.createElement('button');
+  close.textContent = '×';
+  close.setAttribute('aria-label', 'Close photo');
+
+  // Move the existing image without fetching it again or shifting the journal.
+  button.style.height = button.getBoundingClientRect().height + 'px';
+  button.after(viewer);
+  viewer.append(photo, close);
+  viewer.onclick = () => viewer.close();
+  viewer.onkeydown = (event) => {
+    // Let the native dialog handle Escape before the journal's lock shortcut.
+    if (event.key === 'Escape') event.stopPropagation();
+  };
+  viewer.onclose = () => {
+    button.append(photo);
+    button.style.height = '';
+    viewer.remove();
+  };
+  viewer.showModal();
+}
+
 function media(type, label, src) {
   const image = type.startsWith('image/');
   const el = document.createElement(image ? 'img' : 'video');
-  if (image) el.alt = label;
-  else {
+  let preview = el;
+  if (image) {
+    el.alt = label;
+    preview = document.createElement('button');
+    preview.className = 'enlarge';
+    preview.setAttribute('aria-label', 'Enlarge ' + label);
+    preview.setAttribute('aria-haspopup', 'dialog');
+    preview.onclick = () => enlarge(preview, el);
+    preview.append(el);
+  } else {
     el.controls = true;
     el.playsInline = true;
     el.preload = 'metadata';
@@ -75,10 +108,10 @@ function media(type, label, src) {
   el.onerror = () => {
     const message = document.createElement('small');
     message.textContent = 'Preview unavailable.';
-    el.replaceWith(message);
+    preview.replaceWith(message);
   };
   el.src = src;
-  return el;
+  return preview;
 }
 
 export function previewFile(item, file, load, signal) {
