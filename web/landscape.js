@@ -1,7 +1,9 @@
 // A seeded illustration. Draw once per viewport size without an animation loop.
+const appearance = window.matchMedia('(prefers-color-scheme: dark)');
 const canvas = document.getElementById('scene');
 const ctx = canvas.getContext('2d', { alpha: false });
 function paint() {
+  const dark = appearance.matches;
   let seed = 480;
   function random() {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -34,17 +36,34 @@ function paint() {
     ctx.ellipse(x, y, a, b, 0, 0, Math.PI * 2);
     ctx.fill();
   }
-  ctx.fillStyle = gradient(0, horizon, ['#eff3e9', '#faf8eb', '#fff6df', '#f8d8ae']);
+  const sky = dark
+    ? ['#091525', '#132d43', '#235066', '#699798']
+    : ['#eff3e9', '#faf8eb', '#fff6df', '#f8d8ae'];
+  ctx.fillStyle = gradient(0, horizon, sky);
   ctx.fillRect(0, 0, w, h);
+  if (dark) {
+    // Keep the terrain identical when switching between day and night.
+    const terrainSeed = seed;
+    for (let i = 0; i < w * 0.24; i++) {
+      const x = random() * w;
+      const y = random() * horizon * 0.8;
+      const size = 0.4 + random() ** 5 * 1.2;
+      ctx.globalAlpha = (0.35 + random() * 0.65) * (1 - y / horizon);
+      ellipse('#e3f5ff', x, y, size, size);
+      if (size > 1.45) ellipse('#aeebff38', x, y, size * 2.4, size * 2.4);
+    }
+    ctx.globalAlpha = 1;
+    seed = terrainSeed;
+  }
   const sun = w * (compact ? 0.21 : 0.245);
-  const sy = horizon - 101;
+  const sy = horizon - (dark ? (compact ? 116 : 145) : 101);
   const glow = ctx.createRadialGradient(sun, sy, 5, sun, sy, 210);
-  glow.addColorStop(0, '#ffdb8caa');
-  glow.addColorStop(1, '#ffda9200');
+  glow.addColorStop(0, dark ? '#b6ebff6b' : '#ffdb8caa');
+  glow.addColorStop(1, dark ? '#aedaff00' : '#ffda9200');
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, w, horizon);
-  const radius = compact ? 27 : 40;
-  ellipse('#fffce0', sun, sy, radius, radius);
+  const radius = (compact ? 27 : 40) * (dark ? 0.8 : 1);
+  ellipse(dark ? '#e1f7f5' : '#fffce0', sun, sy, radius, radius);
 
   // Wisps of horizontal cloud.
   for (let i = 0; i < 48; i++) {
@@ -52,7 +71,7 @@ function paint() {
       y = horizon - 80 - random() * 260;
     for (let j = 0; j < 14; j++) {
       ellipse(
-        '#fffdf516',
+        dark ? '#c4e3ff0a' : '#fffdf516',
         x + random() * 150 - 75,
         y + random() * 9,
         random() * 76,
@@ -131,8 +150,8 @@ function paint() {
       [0.95, 179],
       [1, 161],
     ],
-    '#cabfa6',
-    '#f5d7ac',
+    dark ? '#456479' : '#cabfa6',
+    dark ? '#709996' : '#f5d7ac',
   );
   layer(
     [
@@ -149,8 +168,8 @@ function paint() {
       [0.91, 135],
       [1, 118],
     ],
-    '#92ada0',
-    '#e1d6af',
+    dark ? '#304e66' : '#92ada0',
+    dark ? '#568189' : '#e1d6af',
   );
   layer(
     [
@@ -165,8 +184,8 @@ function paint() {
       [0.84, 89],
       [1, 158],
     ],
-    '#65978b',
-    '#bbccad',
+    dark ? '#223e54' : '#65978b',
+    dark ? '#3e6a71' : '#bbccad',
     6,
   );
   layer(
@@ -182,8 +201,8 @@ function paint() {
       [0.93, 92],
       [1, 108],
     ],
-    '#47796f',
-    '#87af9c',
+    dark ? '#162f43' : '#47796f',
+    dark ? '#285559' : '#87af9c',
     12,
   );
   layer(
@@ -198,13 +217,14 @@ function paint() {
       [0.88, 37],
       [1, 81],
     ],
-    '#27564f',
-    '#53877b',
+    dark ? '#0d2231' : '#27564f',
+    dark ? '#173c42' : '#53877b',
     24,
   );
 
   // Reflected hills are broken into slivers by the water.
-  ctx.fillStyle = gradient(horizon, h, ['#fae4bf', '#a1bfb0', '#417e77']);
+  const lake = dark ? ['#55848c', '#235068', '#0e263a'] : ['#fae4bf', '#a1bfb0', '#417e77'];
+  ctx.fillStyle = gradient(horizon, h, lake);
   ctx.fillRect(0, horizon, w, h - horizon);
   ctx.save();
   ctx.resetTransform();
@@ -224,10 +244,12 @@ function paint() {
     );
   }
   ctx.restore();
+  const glint = dark ? '#a4dce92e' : '#ffefc444';
+  const shadow = dark ? '#091f343d' : '#42716f22';
   for (let i = 0; i < w * 1.5; i++) {
     const d = random() ** 1.45;
     ellipse(
-      random() < 0.56 ? '#ffefc444' : '#42716f22',
+      random() < 0.56 ? glint : shadow,
       random() * w,
       horizon + d * (h - horizon),
       random() * (3 + d * 30),
@@ -237,7 +259,7 @@ function paint() {
   for (let i = 0; i < 165; i++) {
     const d = random() ** 1.7;
     ellipse(
-      '#fff6cd9c',
+      dark ? '#cefcff82' : '#fff6cd9c',
       sun + (random() - 0.5) * (62 + d * 130),
       horizon + 170 * d,
       random() * (19 - d * 9),
@@ -272,13 +294,13 @@ function paint() {
     }
     ctx.restore();
   }
-  shore(false, 0.216, horizon + 40, 121, '#2a6057');
-  shore(true, 0.302, horizon + 26, 99, '#33685e');
-  shore(true, 0.188, horizon + 102, 195, '#194d46');
-  shore(false, 0.148, horizon + 134, 193, '#164e47');
+  shore(false, 0.216, horizon + 40, 121, dark ? '#0e2a33' : '#2a6057');
+  shore(true, 0.302, horizon + 26, 99, dark ? '#102e38' : '#33685e');
+  shore(true, 0.188, horizon + 102, 195, dark ? '#0a202a' : '#194d46');
+  shore(false, 0.148, horizon + 134, 193, dark ? '#0b222c' : '#164e47');
 
   // A handful of swifts.
-  ctx.strokeStyle = '#415c51';
+  ctx.strokeStyle = dark ? '#0c2435' : '#415c51';
   for (const [x, y, s] of [
     [0.724, 159, 8],
     [0.75, 178, 6],
@@ -305,7 +327,7 @@ function paint() {
       ctx.translate(w, 0);
       ctx.scale(-1, 1);
     }
-    const ink = right ? '#123d38' : '#103e38';
+    const ink = dark ? '#06141d' : right ? '#123d38' : '#103e38';
     const span = w * (right ? 0.32 : 0.39);
     shape(ink, [
       [0, 736],
@@ -355,6 +377,7 @@ function paint() {
   ctx.putImageData(pixels, 0, 0);
 }
 paint();
+appearance.addEventListener('change', paint);
 let scheduled;
 window.addEventListener('resize', () => {
   clearTimeout(scheduled);
