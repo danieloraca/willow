@@ -108,13 +108,18 @@ function photoViewer() {
     stage['onpointer' + type]({
       type: 'pointer' + type,
       pointerId,
+      pointerType: 'touch',
       clientX,
       clientY,
       button: 0,
       isPrimary: pointerId === 1,
     });
   }
-  return { actions, pointer, zoom, reset, style: photo.style, stage };
+  function tap(x) {
+    pointer('down', 1, x);
+    pointer('up', 1, x);
+  }
+  return { actions, pointer, tap, zoom, reset, style: photo.style, stage };
 }
 
 test('pinching holds the off-centre focal point, pans with the remaining finger and never swipes', () => {
@@ -161,20 +166,72 @@ test('zoom and pan are bounded, and cancelling or changing photos clears active 
   assert.deepEqual(actions, []);
 });
 
-test('dragging a zoomed image pans it, then a tap fits it before a second tap closes', () => {
-  const { pointer, actions, style, zoom } = photoViewer();
+test('dragging pans a zoomed image and separate single taps fit then close it', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { pointer, tap, actions, style, zoom } = photoViewer();
   zoom.onclick();
   pointer('down', 1, 300);
   pointer('move', 1, 10);
   pointer('up', 1, 10);
   assert.equal(style.transform, 'translate(-200px, 0px) scale(2)');
-  pointer('down', 1, 150);
-  pointer('up', 1, 150);
+  tap(150);
+  t.mock.timers.tick(350);
   assert.equal(style.transform, '');
   assert.deepEqual(actions, []);
-  pointer('down', 1, 150);
-  pointer('up', 1, 150);
+  tap(150);
+  t.mock.timers.tick(350);
   assert.deepEqual(actions, ['close']);
+});
+
+test('double taps zoom around the tapped point and back to fit without closing', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { tap, actions, style } = photoViewer();
+  tap(254);
+  t.mock.timers.tick(180);
+  tap(250);
+  t.mock.timers.tick(500);
+  assert.equal(style.transform, 'translate(-50px, 0px) scale(2)');
+  tap(100);
+  t.mock.timers.tick(90);
+  tap(100);
+  t.mock.timers.tick(500);
+  assert.equal(style.transform, '');
+  assert.deepEqual(actions, []);
+});
+
+test('distant taps do not zoom and changing photos cancels pending taps', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { tap, reset, actions, style } = photoViewer();
+  tap(120);
+  tap(280);
+  assert.equal(style.transform, undefined);
+  reset();
+  t.mock.timers.tick(500);
+  assert.deepEqual(actions, []);
+});
+
+test('swiping, pinching and zoom controls cancel a pending single tap', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { tap, pointer, zoom, style, actions } = photoViewer();
+  tap(210);
+  pointer('down', 1, 210);
+  t.mock.timers.tick(400);
+  pointer('up', 1, 90);
+  assert.deepEqual(actions, [1]);
+  tap(150);
+  pointer('down', 1, 150);
+  pointer('down', 2, 250);
+  pointer('move', 2, 350);
+  pointer('up', 2, 350);
+  pointer('up', 1, 150);
+  t.mock.timers.tick(500);
+  assert.equal(style.transform, 'translate(50px, 0px) scale(2)');
+  zoom.onclick();
+  tap(200);
+  zoom.onclick();
+  t.mock.timers.tick(500);
+  assert.equal(style.transform, 'translate(0px, 0px) scale(2)');
+  assert.deepEqual(actions, [1]);
 });
 
 test('trackpad pinch zooms around the pointer and leaves ordinary scrolling alone', () => {

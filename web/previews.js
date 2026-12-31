@@ -82,7 +82,13 @@ export function photoGesture(dx, dy) {
 export function enablePhotoGestures(stage, zoom, navigate, close) {
   const pointers = new Map();
   let view = { scale: 1, x: 0, y: 0 };
-  let origin, single;
+  let origin, single, pendingTap;
+
+  function cancelTap() {
+    if (!pendingTap) return;
+    clearTimeout(pendingTap.timer);
+    pendingTap = null;
+  }
 
   function apply(scale, x, y) {
     const photo = stage.firstElementChild;
@@ -131,12 +137,25 @@ export function enablePhotoGestures(stage, zoom, navigate, close) {
     apply(scale, to.x - (from.x - initial.x) * ratio, to.y - (from.y - initial.y) * ratio);
   }
 
+  function toggleZoom(anchor) {
+    cancelTap();
+    if (view.scale > 1) apply(1, 0, 0);
+    else transform(view, anchor, anchor, 2);
+  }
+
   stage.onpointerdown = (event) => {
     if (event.button !== 0) return;
     stage.setPointerCapture(event.pointerId);
     pointers.set(event.pointerId, point(event));
     single = pointers.size === 1 && event.isPrimary;
-    origin = { view, focus: focus() };
+    const start = focus();
+    const doubleTap =
+      single &&
+      pendingTap &&
+      pendingTap.type === event.pointerType &&
+      Math.hypot(start.x - pendingTap.x, start.y - pendingTap.y) <= 32;
+    cancelTap();
+    origin = { view, focus: start, doubleTap };
   };
   stage.onpointermove = (event) => {
     if (!pointers.has(event.pointerId)) return;
@@ -158,11 +177,19 @@ export function enablePhotoGestures(stage, zoom, navigate, close) {
     if (!single || event.type === 'pointercancel') return;
     const end = point(event);
     const gesture = photoGesture(end.x - origin.focus.x, end.y - origin.focus.y);
-    if (view.scale > 1) {
-      if (gesture === 'tap') apply(1, 0, 0);
+    if (gesture === 'tap') {
+      if (!stage.firstElementChild) return close();
+      if (origin.doubleTap) return toggleZoom(end);
+      // Wait for a second tap before fitting the photo or closing the viewer.
+      const timer = setTimeout(() => {
+        pendingTap = null;
+        if (view.scale > 1) apply(1, 0, 0);
+        else close();
+      }, 300);
+      pendingTap = { ...end, type: event.pointerType, timer };
       return;
     }
-    if (gesture === 'tap') close();
+    if (view.scale > 1) return;
     if (gesture === 'next') navigate(1);
     if (gesture === 'previous') navigate(-1);
   };
@@ -173,13 +200,15 @@ export function enablePhotoGestures(stage, zoom, navigate, close) {
     (event) => {
       if (!event.ctrlKey) return;
       event.preventDefault();
+      cancelTap();
       const anchor = point(event);
       transform(view, anchor, anchor, Math.exp(-event.deltaY / 100));
     },
     { passive: false },
   );
-  zoom.onclick = () => apply(view.scale > 1 ? 1 : 2, 0, 0);
+  zoom.onclick = () => toggleZoom({ x: 0, y: 0 });
   return () => {
+    cancelTap();
     pointers.clear();
     apply(1, 0, 0);
   };
