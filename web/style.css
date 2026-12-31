@@ -773,8 +773,15 @@ html:has(.photo-viewer[open]) {
   place-items: center;
   height: 100%;
   color: white;
-  touch-action: pan-y pinch-zoom;
+  overflow: hidden;
+  touch-action: none;
   user-select: none;
+}
+.photo-stage.zoomed {
+  cursor: grab;
+}
+.photo-stage.zoomed:active {
+  cursor: grabbing;
 }
 .photo-viewer img {
   width: 100%;
@@ -792,14 +799,16 @@ html:has(.photo-viewer[open]) {
   color: white;
   font-size: 30px;
 }
-.photo-viewer button:first-of-type {
+.photo-viewer button:first-of-type,
+.photo-viewer .photo-zoom {
   top: max(12px, env(safe-area-inset-top));
 }
 .photo-viewer button:first-of-type,
-.photo-viewer button:last-of-type {
+.photo-viewer .photo-next {
   right: max(12px, env(safe-area-inset-right));
 }
-.photo-viewer button:nth-of-type(2) {
+.photo-viewer .photo-previous,
+.photo-viewer .photo-zoom {
   left: max(12px, env(safe-area-inset-left));
 }
 .photo-viewer button[aria-disabled='true'] {

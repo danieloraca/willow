@@ -79,22 +79,109 @@ export function photoGesture(dx, dy) {
   return dx < 0 ? 'next' : 'previous';
 }
 
-function enableSwipes(stage, navigate, close) {
-  let start;
+export function enablePhotoGestures(stage, zoom, navigate, close) {
+  const pointers = new Map();
+  let view = { scale: 1, x: 0, y: 0 };
+  let origin, single;
+
+  function apply(scale, x, y) {
+    const photo = stage.firstElementChild;
+    if (!photo?.naturalWidth) return;
+    const { clientWidth: width, clientHeight: height } = stage;
+    // object-fit: contain leaves empty space on one axis. Only pan the actual photo.
+    const fit = Math.min(width / photo.naturalWidth, height / photo.naturalHeight);
+    const limit = (offset, size, viewport) => {
+      const edge = Math.max(0, (size * fit * scale - viewport) / 2);
+      return Math.max(-edge, Math.min(edge, offset));
+    };
+    x = limit(x, photo.naturalWidth, width);
+    y = limit(y, photo.naturalHeight, height);
+    const zoomed = scale > 1;
+    if (zoomed !== view.scale > 1) {
+      stage.classList.toggle('zoomed', zoomed);
+      zoom.textContent = zoomed ? '−' : '+';
+      zoom.setAttribute('aria-label', zoomed ? 'Fit photo' : 'Zoom in');
+    }
+    view = { scale, x, y };
+    photo.style.transform = zoomed ? `translate(${x}px, ${y}px) scale(${scale})` : '';
+  }
+
+  function point(event) {
+    const rect = stage.getBoundingClientRect();
+    return {
+      x: event.clientX - rect.left - rect.width / 2,
+      y: event.clientY - rect.top - rect.height / 2,
+    };
+  }
+
+  function focus() {
+    const [a, b] = pointers.values();
+    if (!b) return a;
+    return {
+      x: (a.x + b.x) / 2,
+      y: (a.y + b.y) / 2,
+      distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+    };
+  }
+
+  // Keep the point beneath the fingers fixed as their midpoint and distance change.
+  function transform(initial, from, to, factor) {
+    const scale = Math.min(5, Math.max(1, initial.scale * factor));
+    const ratio = scale / initial.scale;
+    apply(scale, to.x - (from.x - initial.x) * ratio, to.y - (from.y - initial.y) * ratio);
+  }
+
   stage.onpointerdown = (event) => {
-    start = null;
-    if (!event.isPrimary || event.button !== 0) return;
+    if (event.button !== 0) return;
     stage.setPointerCapture(event.pointerId);
-    start = event;
+    pointers.set(event.pointerId, point(event));
+    single = pointers.size === 1 && event.isPrimary;
+    origin = { view, focus: focus() };
   };
-  stage.onpointercancel = () => (start = null);
-  stage.onpointerup = (event) => {
-    if (start?.pointerId !== event.pointerId) return;
-    const gesture = photoGesture(event.clientX - start.clientX, event.clientY - start.clientY);
-    start = null;
+  stage.onpointermove = (event) => {
+    if (!pointers.has(event.pointerId)) return;
+    pointers.set(event.pointerId, point(event));
+    const current = focus();
+    if (pointers.size === 2) {
+      transform(origin.view, origin.focus, current, current.distance / origin.focus.distance);
+    } else if (pointers.size === 1 && origin.view.scale > 1) {
+      transform(origin.view, origin.focus, current, 1);
+    }
+  };
+  stage.onpointerup = stage.onpointercancel = (event) => {
+    if (!pointers.delete(event.pointerId)) return;
+    if (pointers.size) {
+      // Continue panning from the remaining finger. A pinch never becomes a tap or swipe.
+      origin = { view, focus: focus() };
+      return;
+    }
+    if (!single || event.type === 'pointercancel') return;
+    const end = point(event);
+    const gesture = photoGesture(end.x - origin.focus.x, end.y - origin.focus.y);
+    if (view.scale > 1) {
+      if (gesture === 'tap') apply(1, 0, 0);
+      return;
+    }
     if (gesture === 'tap') close();
     if (gesture === 'next') navigate(1);
     if (gesture === 'previous') navigate(-1);
+  };
+
+  // Trackpad pinch gestures arrive as Ctrl+wheel in browsers such as Chrome.
+  stage.addEventListener(
+    'wheel',
+    (event) => {
+      if (!event.ctrlKey) return;
+      event.preventDefault();
+      const anchor = point(event);
+      transform(view, anchor, anchor, Math.exp(-event.deltaY / 100));
+    },
+    { passive: false },
+  );
+  zoom.onclick = () => apply(view.scale > 1 ? 1 : 2, 0, 0);
+  return () => {
+    pointers.clear();
+    apply(1, 0, 0);
   };
 }
 
@@ -109,11 +196,16 @@ function enlarge(button) {
   const stage = document.createElement('section');
   stage.className = 'photo-stage';
   const close = () => viewer.close();
+  const zoom = viewerButton('Zoom in', '+');
+  zoom.className = 'photo-zoom';
   const previous = viewerButton('Previous photo', '‹', () => navigate(-1));
   const next = viewerButton('Next photo', '›', () => navigate(1));
+  previous.className = 'photo-previous';
+  next.className = 'photo-next';
   const position = document.createElement('output');
   position.setAttribute('aria-live', 'polite');
-  viewer.append(stage, viewerButton('Close photo', '×', close));
+  viewer.append(stage, viewerButton('Close photo', '×', close), zoom);
+  const resetZoom = enablePhotoGestures(stage, zoom, navigate, close);
   if (slots.length > 1) viewer.append(previous, next, position);
 
   let restore,
@@ -121,6 +213,7 @@ function enlarge(button) {
   async function show() {
     const current = ++request;
     restore?.();
+    zoom.hidden = true;
     restore = null;
     const slot = slots[index];
     previous.setAttribute('aria-disabled', String(index === 0));
@@ -139,7 +232,9 @@ function enlarge(button) {
     // Reuse the image without another request or a jump in the entry behind it.
     thumbnail.style.height = thumbnail.getBoundingClientRect().height + 'px';
     stage.replaceChildren(photo);
+    zoom.hidden = false;
     restore = () => {
+      resetZoom();
       thumbnail.append(photo);
       thumbnail.style.height = '';
     };
@@ -151,7 +246,6 @@ function enlarge(button) {
     show();
   }
 
-  enableSwipes(stage, navigate, close);
   viewer.onkeydown = (event) => {
     // Let the native dialog handle Escape before the journal's lock shortcut.
     if (event.key === 'Escape') event.stopPropagation();
