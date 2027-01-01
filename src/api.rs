@@ -375,6 +375,11 @@ pub fn router(store: Store) -> Router {
         ("/style.css", "text/css", include_str!("../web/style.css")),
         ("/app.js", "text/javascript", include_str!("../web/app.js")),
         (
+            "/draft.js",
+            "text/javascript",
+            include_str!("../web/draft.js"),
+        ),
+        (
             "/previews.js",
             "text/javascript",
             include_str!("../web/previews.js"),

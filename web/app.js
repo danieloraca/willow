@@ -1,6 +1,7 @@
 import './landscape.js';
 import { articleUrl, fieldGuide, find, loadIndex } from './guide.js';
 import * as vault from './vault.js';
+import { Draft } from './draft.js';
 import { mediaType, previewFile, renderLinks } from './previews.js';
 
 const index = loadIndex();
@@ -11,9 +12,7 @@ let files = [];
 const pendingFiles = new Map();
 let previews = new AbortController();
 let session = null;
-let current,
-  dirty = false,
-  saving = false,
+let draft,
   busy = false,
   generation = 0;
 let lastActivity = 0,
@@ -239,7 +238,7 @@ function renderList() {
       node('small', entry.date),
       node('strong', entry.title || entry.body.trim().slice(0, 60) || names[0]),
     );
-    button.classList.toggle('active', current === entry.id);
+    button.classList.toggle('active', draft.id === entry.id);
     button.onclick = () => {
       if (canLeave()) edit(entry);
     };
@@ -257,12 +256,12 @@ function fileSize(size) {
 
 async function downloadFile(file, button) {
   const active = session;
-  const draft = files;
+  const selection = files;
   button.disabled = true;
   $('file-status').textContent = 'Decrypting…';
   try {
-    const blob = await vault.download(active, current, file);
-    if (session !== active || files !== draft || !button.isConnected) return;
+    const blob = await vault.download(active, draft.id, file);
+    if (session !== active || files !== selection || !button.isConnected) return;
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
     link.download = file.name.replace(/[\\/\u0000-\u001f]/g, '_');
@@ -270,7 +269,7 @@ async function downloadFile(file, button) {
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
     $('file-status').textContent = 'Downloaded copies are not encrypted by Willow.';
   } catch (error) {
-    if (session === active && files === draft) $('file-status').textContent = error.message;
+    if (session === active && files === selection) $('file-status').textContent = error.message;
   } finally {
     button.disabled = false;
   }
@@ -297,7 +296,7 @@ function renderFiles() {
     previewFile(
       item,
       file,
-      () => pending ?? vault.download(session, current, file, signal),
+      () => pending ?? vault.download(session, draft.id, file, signal),
       signal,
     );
     label.append(node('small', fileSize(file.size) + (pending ? ' · Pending save' : '')));
@@ -311,7 +310,7 @@ function renderFiles() {
     const remove = node('button', 'Remove');
     remove.setAttribute('aria-label', 'Remove ' + file.name);
     remove.onclick = () => {
-      if (saving) return;
+      if ($('attach').disabled) return;
       files = files.filter((f) => f.id !== file.id);
       pendingFiles.delete(file.id);
       renderFiles();
@@ -323,7 +322,7 @@ function renderFiles() {
 }
 
 function selectFiles(selected) {
-  if (!session || saving || !selected.length) return;
+  if (!session || $('attach').disabled || !selected.length) return;
   const { max_files, max_upload } = session.config;
   const total = [...pendingFiles.values(), ...selected].reduce((n, f) => n + f.size, 0);
   if (files.length + selected.length > max_files || total > max_upload) {
@@ -355,11 +354,11 @@ for (const type of ['dragover', 'drop']) {
 
 function edit(entry) {
   $('links').replaceChildren();
-  current = entry?.id;
+  draft?.close();
+  draft = new Draft(entry, () => persist('autosave'));
   pendingFiles.clear();
   files = [...(entry?.files ?? [])];
   renderFiles();
-  dirty = false;
   $('title').value = entry?.title ?? '';
   $('body').value = entry?.body ?? '';
   renderLinks($('links'), $('body').value);
@@ -370,45 +369,56 @@ function edit(entry) {
 }
 
 function canLeave() {
-  return !saving && (!dirty || confirm('Discard unsaved changes?'));
+  return !draft.saving && (!draft.dirty || confirm('Discard unsaved changes?'));
 }
-function savingState(value) {
-  saving = value;
-  $('attach').disabled = value;
-  fields.forEach((el) => (el.readOnly = value));
+function savingState(value, automatic = false) {
+  $('attach').disabled = value && !automatic;
+  fields.forEach((el) => (el.readOnly = value && !automatic));
   $('save').disabled = $('remove').disabled = $('new').disabled = value;
 }
-async function persist(remove) {
-  if (saving || !session) return;
+async function persist(action) {
+  if (!session || draft.saving) return;
+  const automatic = action === 'autosave';
   const active = session;
-  const entries = active.entries.filter((e) => e.id !== current);
   let entry;
-  if (remove) {
-    if (!current || !confirm('Delete this entry permanently?')) return;
+  if (action === 'delete') {
+    if (!draft.id || !confirm('Delete this entry permanently?')) return;
   } else {
-    if (!$('date').reportValidity()) return;
+    if (!$('date').validity.valid) {
+      if (!automatic) $('date').reportValidity();
+      return;
+    }
     entry = {
-      id: current ?? crypto.randomUUID(),
       date: $('date').value,
       title: $('title').value.trim(),
       body: $('body').value,
       files: [...files],
     };
     if (!entry.title && !entry.body.trim() && !files.length) {
-      $('status').textContent = 'Add a title, text or a file first.';
+      if (!automatic) $('status').textContent = 'Add a title, text or a file first.';
       return;
     }
-    entries.unshift(entry);
-    entries.sort((a, b) => b.date.localeCompare(a.date));
   }
-  savingState(true);
+  const uploads = new Map(pendingFiles);
+  savingState(true, automatic);
   $('status').textContent = 'Saving…';
   try {
-    await vault.save(active, entries, pendingFiles);
+    await draft.persist(active, entry, uploads);
     if (session !== active) return;
-    $('filter').value = '';
-    edit(entry ?? entries[0]);
-    $('status').textContent = remove ? 'Entry deleted' : 'Saved';
+    if (!automatic) $('filter').value = '';
+    if (action === 'delete') {
+      edit(active.entries[0]);
+      $('status').textContent = 'Entry deleted';
+      return;
+    }
+    if (uploads.size) {
+      for (const id of uploads.keys()) pendingFiles.delete(id);
+      if (logins.hidden) renderFiles();
+    }
+    if (!automatic) $('title').value = entry.title;
+    $('remove').hidden = false;
+    renderList();
+    $('status').textContent = draft.dirty ? 'Unsaved changes' : automatic ? 'Autosaved' : 'Saved';
   } catch (error) {
     if (session === active)
       $('status').textContent =
@@ -424,13 +434,13 @@ function lock() {
   generation++;
   if (location.hash === '#sign-ins') history.replaceState(null, '', location.pathname);
   if (session) vault.closeSession(session);
-  session = current = null;
+  draft?.close();
+  session = draft = null;
   journalView(false);
   pendingFiles.clear();
   files = [];
   $('picker').value = $('file-status').textContent = '';
   clearPreviews();
-  dirty = false;
   savingState(false);
   fields.forEach((el) => (el.value = ''));
   $('filter').value = $('status').textContent = '';
@@ -450,10 +460,10 @@ $('new').onclick = () => {
   edit();
   $('title').focus();
 };
-$('save').onclick = () => persist(false);
-$('remove').onclick = () => persist(true);
+$('save').onclick = () => persist('save');
+$('remove').onclick = () => persist('delete');
 function changed() {
-  dirty = true;
+  draft.changed();
   $('status').textContent = 'Unsaved changes';
 }
 fields.forEach((el) => (el.oninput = changed));
@@ -466,12 +476,12 @@ window.addEventListener('keydown', (e) => {
   }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
     e.preventDefault();
-    persist(false);
+    persist('save');
   }
   if (e.key === 'Escape' && canLeave()) lock();
 });
 window.addEventListener('beforeunload', (e) => {
-  if (dirty || saving) {
+  if (draft?.dirty || draft?.saving) {
     e.preventDefault();
     e.returnValue = true;
   }
@@ -507,7 +517,7 @@ for (const type of ['keydown', 'pointerdown', 'input', 'wheel']) {
       try {
         const response = await vault.touch(active);
         if (active === session && response.status === 401) {
-          if (!dirty) lock();
+          if (!draft.dirty) lock();
           else $('status').textContent = 'Session ended. Copy your edits before locking.';
         }
       } catch {
