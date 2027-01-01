@@ -1,8 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { joinBody, splitBody } from '../web/editor.js';
+import { attachmentCaret, joinBody, splitBody } from '../web/editor.js';
 
 const files = [{ id: 'first' }, { id: 'second' }, { id: 'attachment' }];
+
+test('opening the picker captures the caret and preserves highlighted note text', () => {
+  const field = { selectionDirection: 'forward' };
+  const selection = { field, start: 2, end: 9 };
+  const position = attachmentCaret(selection);
+  field.selectionDirection = 'backward';
+  assert.deepEqual(position, { field, start: 9, end: 9 });
+  assert.deepEqual(attachmentCaret(selection), { field, start: 2, end: 2 });
+  assert.deepEqual(attachmentCaret({ field, start: 5, end: 5 }), { field, start: 5, end: 5 });
+});
 
 test('older entries and ordinary attachments keep a single plain text body', () => {
   const body = 'A walk\n\n<img src="not a photo">\n';

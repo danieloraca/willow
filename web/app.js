@@ -2,7 +2,7 @@ import './landscape.js';
 import { articleUrl, fieldGuide, find, loadIndex } from './guide.js';
 import * as vault from './vault.js';
 import { Draft } from './draft.js';
-import { createEditor } from './editor.js';
+import { attachmentCaret, createEditor } from './editor.js';
 import { clipboardPhotos, mediaType, pastedPhotos, previewFile, renderLinks } from './previews.js';
 
 const index = loadIndex();
@@ -11,6 +11,7 @@ const query = $('query');
 const editor = createEditor($('writing'));
 const fields = [$('title'), $('date')];
 let files = [];
+let pickerPosition;
 const pendingFiles = new Map();
 const fileViews = new Map();
 let session = null;
@@ -279,6 +280,7 @@ async function downloadFile(file, button) {
 }
 
 function clearPreviews() {
+  pickerPosition = null;
   for (const view of fileViews.values()) view.controller.abort();
   fileViews.clear();
   for (const photo of $('writing').querySelectorAll('figure')) photo.replaceChildren();
@@ -350,25 +352,35 @@ function selectFiles(selected, position) {
     $('file-status').textContent = 'Selection exceeds the limit. Choose fewer or smaller files.';
     return;
   }
-  const ids = [];
+  const photoIds = [];
   for (const file of selected) {
     const id = crypto.randomUUID().replaceAll('-', '');
-    ids.push(id);
-    files.push({ id, name: file.name, size: file.size, type: mediaType(file.name, file.type) });
+    const type = mediaType(file.name, file.type);
+    if (type?.startsWith('image/')) photoIds.push(id);
+    files.push({ id, name: file.name, size: file.size, type });
     pendingFiles.set(id, file);
   }
-  if (position) {
-    editor.insert(position, ids);
+  if (position && photoIds.length) {
+    editor.insert(position, photoIds);
     updateLinks();
   }
   changed();
   renderFiles();
 }
 
-$('attach').onclick = () => $('picker').click();
+$('attach').onclick = () => {
+  pickerPosition = attachmentCaret(editor.selection());
+  $('picker').click();
+};
+$('picker').oncancel = () => {
+  pickerPosition = null;
+};
 $('picker').onchange = (event) => {
-  selectFiles([...event.target.files]);
+  const selected = [...event.target.files];
   event.target.value = '';
+  const position = pickerPosition;
+  pickerPosition = null;
+  if (position) selectFiles(selected, position);
 };
 $('page').addEventListener('paste', (event) => {
   if (!session || $('notebook').hidden || $('attach').disabled) return;

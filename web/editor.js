@@ -29,6 +29,12 @@ export function joinBody(parts) {
   return inlinePhotos.length ? { body, inlinePhotos } : { body };
 }
 
+// Attaching a file inserts at the active end of a selection without deleting text.
+export function attachmentCaret({ field, start, end }) {
+  const offset = field.selectionDirection === 'backward' ? start : end;
+  return { field, start: offset, end: offset };
+}
+
 // Keep the browser's plain-text editing, selection and paste behavior on
 // either side of each photo. No HTML or temporary blob URLs enter the journal.
 export function createEditor(container) {
