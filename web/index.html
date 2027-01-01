@@ -164,8 +164,22 @@
           <div id="entries"></div>
         </aside>
         <section id="page">
-          <div class="row">
+          <div class="row entry-tools">
             <input id="date" type="date" aria-label="Entry date" required />
+            <label class="text-size" title="Note text size">
+              <span aria-hidden="true">Aa</span>
+              <select id="text-size" aria-label="Note text size">
+                <option>16</option>
+                <option>18</option>
+                <option>20</option>
+                <option selected>22</option>
+                <option>24</option>
+                <option>26</option>
+                <option>28</option>
+                <option>30</option>
+                <option>32</option>
+              </select>
+            </label>
             <button id="remove" hidden>Delete</button>
           </div>
           <input

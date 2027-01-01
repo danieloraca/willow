@@ -352,6 +352,26 @@ for (const type of ['dragover', 'drop']) {
   });
 }
 
+const textSize = $('text-size');
+function applyTextSize() {
+  $('page').style.setProperty('--text-size', Number(textSize.value) / 16 + 'rem');
+}
+try {
+  const saved = localStorage.getItem('textSize');
+  if ([...textSize.options].some((option) => option.value === saved)) textSize.value = saved;
+} catch {
+  // Storage can be blocked. The selector still works for this page.
+}
+applyTextSize();
+textSize.onchange = () => {
+  applyTextSize();
+  try {
+    localStorage.setItem('textSize', textSize.value);
+  } catch {
+    // Keep the chosen size even when it cannot be remembered.
+  }
+};
+
 function edit(entry) {
   $('links').replaceChildren();
   draft?.close();

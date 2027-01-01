@@ -511,6 +511,7 @@ small {
   color: var(--muted);
 }
 #page {
+  --text-size: 1.375rem;
   border: 1px solid var(--line);
   border-radius: 22px;
   background: var(--surface);
@@ -539,12 +540,14 @@ small {
 #body {
   display: block;
   width: 100%;
-  font: normal 2.25rem/1.35 var(--serif);
+  font: normal var(--text-size)/1.35 var(--serif);
   margin: 20px 0;
   outline-offset: 5px;
 }
+#title {
+  font-size: calc(var(--text-size) + 0.875rem);
+}
 #body {
-  font-size: 1.375rem;
   line-height: 1.65;
   resize: vertical;
   min-height: 38vh;
@@ -552,6 +555,33 @@ small {
 }
 #date {
   max-width: 70%;
+}
+.entry-tools {
+  flex-wrap: wrap;
+}
+.text-size {
+  position: relative;
+  margin-left: auto;
+}
+.text-size span {
+  position: absolute;
+  left: 0.65rem;
+  top: 50%;
+  transform: translateY(-50%);
+  font: 1.25rem var(--serif);
+  pointer-events: none;
+}
+#text-size {
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 500;
+  color: inherit;
+  background: var(--attachment);
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  padding: 0 6px 0 2.5rem;
+  min-height: 44px;
+  cursor: pointer;
 }
 @media (max-width: 680px) {
   .hero {
@@ -623,7 +653,7 @@ small {
     margin: 16px 0;
   }
   #title {
-    font-size: 2rem;
+    font-size: calc(var(--text-size) + 0.625rem);
   }
   #body {
     line-height: 1.55;
@@ -643,6 +673,19 @@ small {
   }
   #journal nav img {
     width: 26px;
+  }
+}
+@media (max-width: 359px) {
+  .entry-tools {
+    gap: 7px;
+    font-size: 1rem;
+  }
+  .text-size span {
+    left: 0.3rem;
+    font-size: 1.125rem;
+  }
+  #text-size {
+    padding: 0 0 0 1.75rem;
   }
 }
 @media (max-height: 640px) and (min-width: 681px) {
