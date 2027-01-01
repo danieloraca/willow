@@ -279,7 +279,49 @@ async function downloadFile(file, button) {
   }
 }
 
+let movingPhoto;
+function cancelMove() {
+  if (!movingPhoto) return;
+  movingPhoto.button.setAttribute('aria-pressed', 'false');
+  movingPhoto = null;
+  $('move-hint').hidden = true;
+  $('writing').classList.remove('moving');
+}
+
+function moveButton(name, place) {
+  const button = node('button', 'Move');
+  button.setAttribute('aria-label', 'Move ' + name);
+  button.setAttribute('aria-pressed', 'false');
+  button.onclick = () => {
+    if ($('attach').disabled) return;
+    const selected = movingPhoto?.button === button;
+    cancelMove();
+    if (selected) return;
+    movingPhoto = { button, place };
+    button.setAttribute('aria-pressed', 'true');
+    $('move-hint').hidden = false;
+    $('writing').classList.add('moving');
+  };
+  return button;
+}
+
+function placePhoto(event) {
+  if (!movingPhoto || !event.target.matches('textarea') || $('attach').disabled) return;
+  if (event.type === 'keydown' && (event.key !== 'Enter' || event.isComposing)) return;
+  event.preventDefault();
+  const { place } = movingPhoto;
+  cancelMove();
+  if (place(editor.selection(event.target))) {
+    updateLinks();
+    changed();
+  }
+}
+$('writing').addEventListener('click', placePhoto);
+$('writing').addEventListener('keydown', placePhoto);
+$('cancel-move').onclick = cancelMove;
+
 function clearPreviews() {
+  cancelMove();
   pickerPosition = null;
   for (const view of fileViews.values()) view.controller.abort();
   fileViews.clear();
@@ -297,7 +339,7 @@ function renderFiles() {
   );
   for (const file of files) {
     if (fileViews.has(file.id)) continue;
-    const photo = inline.get(file.id);
+    let photo = inline.get(file.id);
     const item = photo ?? document.createElement('li');
     const label = node('div', file.name);
     const controller = new AbortController();
@@ -315,7 +357,22 @@ function renderFiles() {
     if (photo) label.title = file.name;
     else label.append(size);
     if (download.hidden) size.append(' · Pending save');
-    item.append(label, download);
+    item.append(label);
+    if (mediaType(file.name, file.type)?.startsWith('image/')) {
+      item.append(
+        moveButton(file.name, (position) => {
+          if (photo) return editor.move(photo, position);
+          // Bring older attachments into the text with their existing preview.
+          [photo] = editor.insert(attachmentCaret(position), [file.id]);
+          size.remove();
+          label.title = file.name;
+          photo.append(...item.childNodes);
+          item.remove();
+          return true;
+        }),
+      );
+    }
+    item.append(download);
     // When an upload completes, leave the preview, viewer and caret in place.
     fileViews.set(file.id, {
       controller,
@@ -463,6 +520,7 @@ function canLeave() {
   return !draft.saving && (!draft.dirty || confirm('Discard unsaved changes?'));
 }
 function savingState(value, automatic = false) {
+  if (value && !automatic) cancelMove();
   $('attach').disabled = value && !automatic;
   [...fields, ...editor.fields()].forEach((el) => (el.readOnly = value && !automatic));
   $('save').disabled = $('remove').disabled = $('new').disabled = value;
@@ -555,6 +613,7 @@ $('new').onclick = () => {
 $('save').onclick = () => persist('save');
 $('remove').onclick = () => persist('delete');
 function changed() {
+  cancelMove();
   draft.changed();
   $('status').textContent = 'Unsaved changes';
 }
@@ -576,7 +635,8 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     persist('save');
   }
-  if (e.key === 'Escape' && canLeave()) lock();
+  if (e.key === 'Escape' && movingPhoto) cancelMove();
+  else if (e.key === 'Escape' && canLeave()) lock();
 });
 window.addEventListener('beforeunload', (e) => {
   if (draft?.dirty || draft?.saving) {

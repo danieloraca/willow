@@ -35,6 +35,19 @@ export function attachmentCaret({ field, start, end }) {
   return { field, start: offset, end: offset };
 }
 
+// Removing the photo joins its two text fields. Translate a destination in
+// the second field into the corresponding caret in the joined text.
+export function moveDestination(photo, selection) {
+  let { field, start } = attachmentCaret(selection);
+  const before = photo.previousElementSibling;
+  if (field === photo.nextElementSibling) {
+    start += before.value.length;
+    field = before;
+  }
+  if (field === before && start === before.value.length) return null;
+  return { field, start, end: start };
+}
+
 // Keep the browser's plain-text editing, selection and paste behavior on
 // either side of each photo. No HTML or temporary blob URLs enter the journal.
 export function createEditor(container) {
@@ -93,9 +106,13 @@ export function createEditor(container) {
     resize();
   }
 
-  function appendPhoto(field, id) {
+  function newPhoto(id) {
     const photo = document.createElement('figure');
     photo.dataset.photo = id;
+    return photo;
+  }
+
+  function appendPhoto(field, photo) {
     const next = first.cloneNode();
     next.removeAttribute('id');
     next.placeholder = '';
@@ -110,22 +127,21 @@ export function createEditor(container) {
     let field = first;
     for (const { text, photo } of splitBody(entry)) {
       field.value = text;
-      if (photo) field = appendPhoto(field, photo);
+      if (photo) field = appendPhoto(field, newPhoto(photo));
     }
     refresh();
   }
 
-  function selection() {
-    const field = lastField ?? container.lastElementChild;
-    const start = lastField ? field.selectionStart : field.value.length;
-    const end = lastField ? field.selectionEnd : start;
-    return { field, start, end };
+  function selection(field = lastField) {
+    if (field) return { field, start: field.selectionStart, end: field.selectionEnd };
+    field = container.lastElementChild;
+    return { field, start: field.value.length, end: field.value.length };
   }
 
-  function insert({ field, start, end }, ids) {
+  function place({ field, start, end }, photos) {
     const tail = field.value.slice(end);
     field.value = field.value.slice(0, start);
-    for (const id of ids) field = appendPhoto(field, id);
+    for (const photo of photos) field = appendPhoto(field, photo);
     field.value = tail;
     refresh();
     field.focus({ preventScroll: true });
@@ -133,13 +149,32 @@ export function createEditor(container) {
     field.scrollIntoView({ block: 'nearest' });
   }
 
-  function remove(photo) {
+  function insert(position, ids) {
+    const photos = ids.map(newPhoto);
+    place(position, photos);
+    return photos;
+  }
+
+  function detach(photo) {
     const before = photo.previousElementSibling;
     const after = photo.nextElementSibling;
     const caret = before.value.length;
     before.value += after.value;
     after.remove();
     photo.remove();
+    return { before, caret };
+  }
+
+  function move(photo, position) {
+    const destination = moveDestination(photo, position);
+    if (!destination) return false;
+    detach(photo);
+    place(destination, [photo]);
+    return true;
+  }
+
+  function remove(photo) {
+    const { before, caret } = detach(photo);
     refresh();
     before.focus({ preventScroll: true });
     before.setSelectionRange(caret, caret);
@@ -154,5 +189,5 @@ export function createEditor(container) {
     );
   }
 
-  return { load, snapshot, selection, insert, remove, fields, resize };
+  return { load, snapshot, selection, insert, move, remove, fields, resize };
 }
