@@ -11,8 +11,8 @@
   --green-hover: #153c32;
   --hover: #477d5b;
   --focus: #50836b;
-  --placeholder: #737f77;
-  --muted: #5a7264;
+  --placeholder: #627168;
+  --muted: #50675a;
   --secondary: #455a50;
   --label: #537466;
   --danger: #994c30;
@@ -25,7 +25,7 @@
   --backdrop: #123a3044;
   --serif: Georgia, 'Times New Roman', serif;
   font:
-    16px/1.5 -apple-system,
+    100%/1.5 -apple-system,
     BlinkMacSystemFont,
     'Segoe UI',
     sans-serif;
@@ -131,7 +131,7 @@ nav,
 nav {
   padding: clamp(18px, 3.6vh, 42px) clamp(23px, 3.7vw, 68px);
   font-weight: 500;
-  font-size: 15px;
+  font-size: 1rem;
 }
 nav button {
   min-height: 36px;
@@ -220,7 +220,7 @@ h1 {
 #query {
   flex: 1;
   min-width: 0;
-  font-size: 18px;
+  font-size: 1.125rem;
   outline: none;
 }
 input::placeholder,
@@ -232,7 +232,7 @@ textarea::placeholder {
   border-radius: 24px;
   background: var(--green);
   color: var(--on-green);
-  font-size: 15px;
+  font-size: 1rem;
   font-weight: 500;
   padding: 11px 21px;
   white-space: nowrap;
@@ -259,7 +259,7 @@ textarea::placeholder {
   flex-wrap: wrap;
 }
 #suggestions button {
-  font-size: 14px;
+  font-size: 0.9375rem;
   gap: 7px;
   line-height: 1.3;
   padding: 9px 15px;
@@ -337,7 +337,7 @@ article small {
   font-weight: 600;
   letter-spacing: 0.09em;
   text-transform: uppercase;
-  font-size: 11px;
+  font-size: 0.8125rem;
 }
 article h3 {
   margin: 4px 0 6px;
@@ -361,13 +361,18 @@ article h3 {
 }
 article p,
 dialog p {
-  font-size: 15px;
+  font-size: 1.0625rem;
+  line-height: 1.6;
   color: var(--secondary);
 }
 #journal {
   max-width: 1200px;
   margin: auto;
   padding: 0 4vw 30px;
+  font-size: 1.0625rem;
+}
+#journal small {
+  font-size: 0.9375rem;
 }
 #journal nav {
   padding: 28px 0;
@@ -376,7 +381,7 @@ dialog p {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 32px;
+  font-size: 2rem;
 }
 #journal nav img {
   width: 34px;
@@ -384,7 +389,6 @@ dialog p {
 #logins p,
 #login-page {
   color: var(--secondary);
-  font-size: 15px;
 }
 .login-controls {
   flex-wrap: wrap;
@@ -415,7 +419,7 @@ dialog p {
   table-layout: fixed;
   border-collapse: collapse;
   text-align: left;
-  font-size: 15px;
+  font-size: 1rem;
 }
 #logins th {
   color: var(--secondary);
@@ -442,7 +446,7 @@ dialog p {
     width: 100%;
   }
   .login-controls button {
-    font-size: 14px;
+    font-size: 1rem;
     padding: 0 10px;
   }
   #logins thead {
@@ -535,23 +539,21 @@ small {
 #body {
   display: block;
   width: 100%;
-  font: normal 36px/1.35 var(--serif);
+  font: normal 2.25rem/1.35 var(--serif);
   margin: 20px 0;
   outline-offset: 5px;
 }
 #body {
-  font-size: 20px;
-  line-height: 1.75;
+  font-size: 1.375rem;
+  line-height: 1.65;
   resize: vertical;
   min-height: 38vh;
+  min-height: max(8lh, 38svh);
 }
 #date {
   max-width: 70%;
 }
 @media (max-width: 680px) {
-  nav {
-    font-size: 14px;
-  }
   .hero {
     padding-top: max(12px, calc(17svh - 70px));
   }
@@ -570,9 +572,6 @@ small {
     width: 42px;
     height: 42px;
   }
-  #query {
-    font-size: 16px;
-  }
   #suggestions {
     gap: 7px;
     margin: 16px auto 0;
@@ -580,7 +579,6 @@ small {
   }
   #suggestions button {
     padding: 8px 13px;
-    font-size: 13px;
     background: var(--chip-mobile);
   }
   #results {
@@ -610,24 +608,38 @@ small {
     margin-bottom: 14px;
   }
   #entries button {
-    min-width: 145px;
-    max-width: 145px;
+    flex: 0 0 10rem;
+    min-width: 0;
     padding: 8px 12px;
   }
+  #page {
+    padding: clamp(14px, 4vw, 22px);
+  }
+  #page .row {
+    flex-wrap: wrap;
+  }
+  #title,
+  #body {
+    margin: 16px 0;
+  }
   #title {
-    font-size: 30px;
+    font-size: 2rem;
   }
   #body {
-    font-size: 18px;
-    min-height: 30vh;
+    line-height: 1.55;
+    min-height: max(8lh, 32svh);
   }
   #journal nav {
     padding: 16px 0;
     flex-wrap: wrap;
   }
   #journal nav h2 {
-    font-size: 24px;
+    font-size: clamp(1.5rem, 7.2vw, 1.625rem);
     gap: 6px;
+  }
+  #journal nav,
+  #journal nav .row {
+    gap: 8px;
   }
   #journal nav img {
     width: 26px;
@@ -650,7 +662,7 @@ small {
 #attachments {
   border-top: 1px solid var(--line);
   padding: 12px 0 18px;
-  font-size: 15px;
+  font-size: 1rem;
 }
 #attach {
   font-weight: 500;
@@ -711,7 +723,7 @@ small {
   border: 1px solid var(--line);
   border-radius: 18px;
   padding: 7px 12px;
-  font-size: 14px;
+  font-size: 1rem;
 }
 #links li > button:hover {
   text-decoration: underline;
@@ -828,7 +840,6 @@ html:has(.photo-viewer[open]) {
   pointer-events: none;
 }
 #files li > button {
-  font-size: 14px;
   min-height: 32px;
 }
 #files li > button:hover,
@@ -850,9 +861,8 @@ html:has(.photo-viewer[open]) {
     gap: 4px 18px;
   }
   #limits {
-    max-width: 110px;
-  }
-  #body {
-    min-height: 23vh;
+    flex: 1 1 7rem;
+    max-width: 9rem;
+    text-wrap: balance;
   }
 }
