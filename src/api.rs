@@ -380,6 +380,11 @@ pub fn router(store: Store) -> Router {
             include_str!("../web/draft.js"),
         ),
         (
+            "/editor.js",
+            "text/javascript",
+            include_str!("../web/editor.js"),
+        ),
+        (
             "/previews.js",
             "text/javascript",
             include_str!("../web/previews.js"),

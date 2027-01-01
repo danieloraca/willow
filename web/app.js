@@ -2,15 +2,17 @@ import './landscape.js';
 import { articleUrl, fieldGuide, find, loadIndex } from './guide.js';
 import * as vault from './vault.js';
 import { Draft } from './draft.js';
+import { createEditor } from './editor.js';
 import { clipboardPhotos, mediaType, pastedPhotos, previewFile, renderLinks } from './previews.js';
 
 const index = loadIndex();
 const $ = (id) => document.getElementById(id);
 const query = $('query');
-const fields = [$('title'), $('body'), $('date')];
+const editor = createEditor($('writing'));
+const fields = [$('title'), $('date')];
 let files = [];
 const pendingFiles = new Map();
-let previews = new AbortController();
+const fileViews = new Map();
 let session = null;
 let draft,
   busy = false,
@@ -136,8 +138,9 @@ function journalView(historyOpen) {
     clearPreviews();
     loadLogins();
   } else if (session) {
+    editor.resize();
     renderFiles();
-    renderLinks($('links'), $('body').value);
+    updateLinks();
   }
 }
 
@@ -276,52 +279,70 @@ async function downloadFile(file, button) {
 }
 
 function clearPreviews() {
-  previews.abort();
+  for (const view of fileViews.values()) view.controller.abort();
+  fileViews.clear();
+  for (const photo of $('writing').querySelectorAll('figure')) photo.replaceChildren();
   $('files').replaceChildren();
   $('links').replaceChildren();
 }
 
 function renderFiles() {
-  previews.abort();
-  previews = new AbortController();
-  $('files').replaceChildren();
   $('file-status').textContent = '';
   const { max_files, max_upload } = session.config;
   $('limits').textContent = max_files + ' per entry · ' + max_upload / 1048576 + ' MiB per save';
+  const inline = new Map(
+    [...$('writing').querySelectorAll('figure')].map((photo) => [photo.dataset.photo, photo]),
+  );
   for (const file of files) {
-    const item = document.createElement('li');
+    if (fileViews.has(file.id)) continue;
+    const photo = inline.get(file.id);
+    const item = photo ?? document.createElement('li');
     const label = node('div', file.name);
-    const pending = pendingFiles.get(file.id);
-    const { signal } = previews;
+    const controller = new AbortController();
     previewFile(
       item,
       file,
-      () => pending ?? vault.download(session, draft.id, file, signal),
-      signal,
+      () => pendingFiles.get(file.id) ?? vault.download(session, draft.id, file, controller.signal),
+      controller.signal,
     );
-    label.append(node('small', fileSize(file.size) + (pending ? ' · Pending save' : '')));
-    item.append(label);
-    if (!pending) {
-      const download = node('button', 'Download');
-      download.setAttribute('aria-label', 'Download ' + file.name);
-      download.onclick = () => downloadFile(file, download);
-      item.append(download);
-    }
+    const download = node('button', 'Download');
+    download.setAttribute('aria-label', 'Download ' + file.name);
+    download.onclick = () => downloadFile(file, download);
+    download.hidden = pendingFiles.has(file.id);
+    const size = node('small', fileSize(file.size));
+    if (photo) label.title = file.name;
+    else label.append(size);
+    if (download.hidden) size.append(' · Pending save');
+    item.append(label, download);
+    // When an upload completes, leave the preview, viewer and caret in place.
+    fileViews.set(file.id, {
+      controller,
+      saved() {
+        size.textContent = fileSize(file.size);
+        download.hidden = false;
+      },
+    });
     const remove = node('button', 'Remove');
     remove.setAttribute('aria-label', 'Remove ' + file.name);
     remove.onclick = () => {
       if ($('attach').disabled) return;
       files = files.filter((f) => f.id !== file.id);
       pendingFiles.delete(file.id);
-      renderFiles();
+      controller.abort();
+      fileViews.delete(file.id);
+      if (photo) {
+        editor.remove(photo);
+        updateLinks();
+      } else item.remove();
+      $('file-status').textContent = '';
       changed();
     };
     item.append(remove);
-    $('files').append(item);
+    if (!photo) $('files').append(item);
   }
 }
 
-function selectFiles(selected) {
+function selectFiles(selected, position) {
   if (!session || $('attach').disabled || !selected.length) return;
   const { max_files, max_upload } = session.config;
   const total = [...pendingFiles.values(), ...selected].reduce((n, f) => n + f.size, 0);
@@ -329,10 +350,16 @@ function selectFiles(selected) {
     $('file-status').textContent = 'Selection exceeds the limit. Choose fewer or smaller files.';
     return;
   }
+  const ids = [];
   for (const file of selected) {
     const id = crypto.randomUUID().replaceAll('-', '');
+    ids.push(id);
     files.push({ id, name: file.name, size: file.size, type: mediaType(file.name, file.type) });
     pendingFiles.set(id, file);
+  }
+  if (position) {
+    editor.insert(position, ids);
+    updateLinks();
   }
   changed();
   renderFiles();
@@ -348,7 +375,7 @@ $('page').addEventListener('paste', (event) => {
   const photos = pastedPhotos(event.clipboardData);
   if (!photos.length) return;
   event.preventDefault();
-  selectFiles(photos);
+  selectFiles(photos, editor.selection());
 });
 
 const pastePhoto = $('paste-photo');
@@ -356,12 +383,16 @@ pastePhoto.hidden = !navigator.clipboard?.read;
 pastePhoto.onclick = async () => {
   const target = draft;
   if (!target || $('attach').disabled) return;
+  const position = editor.selection();
+  const original = position.field.value;
   pastePhoto.disabled = true;
   try {
     const photos = await clipboardPhotos(await navigator.clipboard.read());
     if (draft !== target || $('notebook').hidden) return;
-    if (photos.length) selectFiles(photos);
-    else $('file-status').textContent = 'Copy a photo first, then try again.';
+    if (photos.length) {
+      const unchanged = position.field.isConnected && position.field.value === original;
+      selectFiles(photos, unchanged ? position : editor.selection());
+    } else $('file-status').textContent = 'Copy a photo first, then try again.';
   } catch {
     if (draft === target)
       $('file-status').textContent = 'Could not read the clipboard. Paste into the note or attach a file.';
@@ -382,6 +413,7 @@ for (const type of ['dragover', 'drop']) {
 const textSize = $('text-size');
 function applyTextSize() {
   $('page').style.setProperty('--text-size', Number(textSize.value) / 16 + 'rem');
+  editor.resize();
 }
 try {
   const saved = localStorage.getItem('textSize');
@@ -400,15 +432,15 @@ textSize.onchange = () => {
 };
 
 function edit(entry) {
-  $('links').replaceChildren();
+  clearPreviews();
   draft?.close();
   draft = new Draft(entry, () => persist('autosave'));
   pendingFiles.clear();
   files = [...(entry?.files ?? [])];
+  editor.load(entry);
   renderFiles();
   $('title').value = entry?.title ?? '';
-  $('body').value = entry?.body ?? '';
-  renderLinks($('links'), $('body').value);
+  updateLinks();
   $('date').value = entry?.date ?? today();
   $('status').textContent = entry ? 'Saved' : 'New entry';
   $('remove').hidden = !entry;
@@ -420,7 +452,7 @@ function canLeave() {
 }
 function savingState(value, automatic = false) {
   $('attach').disabled = value && !automatic;
-  fields.forEach((el) => (el.readOnly = value && !automatic));
+  [...fields, ...editor.fields()].forEach((el) => (el.readOnly = value && !automatic));
   $('save').disabled = $('remove').disabled = $('new').disabled = value;
 }
 async function persist(action) {
@@ -438,7 +470,7 @@ async function persist(action) {
     entry = {
       date: $('date').value,
       title: $('title').value.trim(),
-      body: $('body').value,
+      ...editor.snapshot(),
       files: [...files],
     };
     if (!entry.title && !entry.body.trim() && !files.length) {
@@ -458,9 +490,9 @@ async function persist(action) {
       $('status').textContent = 'Entry deleted';
       return;
     }
-    if (uploads.size) {
-      for (const id of uploads.keys()) pendingFiles.delete(id);
-      if (logins.hidden) renderFiles();
+    for (const id of uploads.keys()) {
+      pendingFiles.delete(id);
+      fileViews.get(id)?.saved();
     }
     if (!automatic) $('title').value = entry.title;
     $('remove').hidden = false;
@@ -488,6 +520,7 @@ function lock() {
   files = [];
   $('picker').value = $('file-status').textContent = '';
   clearPreviews();
+  editor.load();
   savingState(false);
   fields.forEach((el) => (el.value = ''));
   $('filter').value = $('status').textContent = '';
@@ -514,7 +547,13 @@ function changed() {
   $('status').textContent = 'Unsaved changes';
 }
 fields.forEach((el) => (el.oninput = changed));
-$('body').addEventListener('input', () => renderLinks($('links'), $('body').value));
+function updateLinks() {
+  renderLinks($('links'), editor.fields().map((field) => field.value).join('\n'));
+}
+$('writing').addEventListener('input', () => {
+  changed();
+  updateLinks();
+});
 window.addEventListener('keydown', (e) => {
   if (!session) return;
   if (!logins.hidden) {
