@@ -23,6 +23,33 @@ export function mediaType(name, type) {
   return types.get(/\.([a-z0-9]+)$/i.exec(name)?.[1].toLowerCase());
 }
 
+function photoFile(blob) {
+  const type = mediaType(blob.name, blob.type);
+  if (!type?.startsWith('image/')) return null;
+  if (blob.name) return blob;
+  const extension = [...types].find(([, mime]) => mime === type)[0];
+  return new File([blob], 'Pasted photo.' + extension, { type });
+}
+
+// Paste events can expose the same files through both lists.
+export function pastedPhotos(data) {
+  if (!data) return [];
+  const files = data.files?.length
+    ? [...data.files]
+    : Array.from(data.items ?? [], (item) => item.kind === 'file' && item.getAsFile());
+  return files.filter(Boolean).map(photoFile).filter(Boolean);
+}
+
+export async function clipboardPhotos(items) {
+  const photos = [];
+  for (const item of items) {
+    // One copied photo may have several representations. Never read HTML or URLs.
+    const type = item.types.find((mime) => mime.startsWith('image/') && allowed.has(mime));
+    if (type) photos.push(photoFile(await item.getType(type)));
+  }
+  return photos.filter(Boolean);
+}
+
 export function linksIn(text, limit = Infinity) {
   const urls = new Map();
   for (const [match] of text.matchAll(/\b(?:https?:\/\/|www\.)[^\s<>"'`]+/gi)) {

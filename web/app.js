@@ -2,7 +2,7 @@ import './landscape.js';
 import { articleUrl, fieldGuide, find, loadIndex } from './guide.js';
 import * as vault from './vault.js';
 import { Draft } from './draft.js';
-import { mediaType, previewFile, renderLinks } from './previews.js';
+import { clipboardPhotos, mediaType, pastedPhotos, previewFile, renderLinks } from './previews.js';
 
 const index = loadIndex();
 const $ = (id) => document.getElementById(id);
@@ -343,6 +343,33 @@ $('picker').onchange = (event) => {
   selectFiles([...event.target.files]);
   event.target.value = '';
 };
+$('page').addEventListener('paste', (event) => {
+  if (!session || $('notebook').hidden || $('attach').disabled) return;
+  const photos = pastedPhotos(event.clipboardData);
+  if (!photos.length) return;
+  event.preventDefault();
+  selectFiles(photos);
+});
+
+const pastePhoto = $('paste-photo');
+pastePhoto.hidden = !navigator.clipboard?.read;
+pastePhoto.onclick = async () => {
+  const target = draft;
+  if (!target || $('attach').disabled) return;
+  pastePhoto.disabled = true;
+  try {
+    const photos = await clipboardPhotos(await navigator.clipboard.read());
+    if (draft !== target || $('notebook').hidden) return;
+    if (photos.length) selectFiles(photos);
+    else $('file-status').textContent = 'Copy a photo first, then try again.';
+  } catch {
+    if (draft === target)
+      $('file-status').textContent = 'Could not read the clipboard. Paste into the note or attach a file.';
+  } finally {
+    pastePhoto.disabled = false;
+  }
+};
+
 for (const type of ['dragover', 'drop']) {
   window.addEventListener(type, (event) => {
     if (!event.dataTransfer.types.includes('Files')) return;

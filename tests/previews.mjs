@@ -1,12 +1,43 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  clipboardPhotos,
   enablePhotoGestures,
   linksIn,
   mediaType,
+  pastedPhotos,
   photoGesture,
   previewFor,
 } from '../web/previews.js';
+
+test('paste takes each copied photo once and leaves ordinary text and links alone', () => {
+  const photo = new File(['sample'], 'pond.jpg', { type: 'image/jpeg' });
+  const other = new File(['sample'], 'reeds.HEIC');
+  const text = { kind: 'string', type: 'text/plain' };
+  const item = { kind: 'file', getAsFile: () => photo };
+  const files = [photo, new File(['sample'], 'notes.pdf'), other];
+  assert.deepEqual(pastedPhotos({ files, items: [text, item] }), [photo, other]);
+  assert.deepEqual(pastedPhotos({ files: [], items: [text, item] }), [photo]);
+  assert.deepEqual(pastedPhotos({ items: [text, { kind: 'string', type: 'text/html' }] }), []);
+  assert.deepEqual(pastedPhotos(null), []);
+});
+
+test('the clipboard button reads only one supported image per item and names unnamed blobs', async () => {
+  const read = [];
+  const getType = async (type) => {
+    read.push(type);
+    return new Blob(['photo bytes'], { type });
+  };
+  const photos = await clipboardPhotos([
+    { types: ['text/html', 'image/png', 'image/webp'], getType },
+    { types: ['text/plain', 'image/svg+xml', 'video/mp4'], getType },
+    { types: ['image/jpeg'], getType },
+  ]);
+  assert.deepEqual(read, ['image/png', 'image/jpeg']);
+  assert.deepEqual(photos.map((p) => p.name), ['Pasted photo.png', 'Pasted photo.jpg']);
+  assert.equal(await photos[0].text(), 'photo bytes');
+  assert.equal(photos[0].type, 'image/png');
+});
 
 test('horizontal swipes navigate, downward swipes dismiss and ambiguous drags are ignored', () => {
   assert.equal(photoGesture(-100, 20), 'next');
