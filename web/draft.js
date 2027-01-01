@@ -1,6 +1,5 @@
 import { save } from './vault.js';
 
-// A new entry stays in autosave mode until the writer leaves it.
 export class Draft {
   #autosave;
   #timer;
@@ -10,7 +9,7 @@ export class Draft {
 
   constructor(entry, autosave) {
     this.id = entry?.id;
-    if (!entry) this.#autosave = autosave;
+    this.#autosave = autosave;
   }
 
   changed() {
